@@ -4,6 +4,7 @@ import { authClient } from '@/lib/auth'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import Login from './Login'
+import MoneyTab from './money/MoneyTab'
 
 const tabs: { id: string; label: string; icon: LucideIcon; blurb: string }[] = [
   { id: 'money', label: 'Money', icon: Wallet, blurb: 'Income, spending and your weekly budget.' },
@@ -29,10 +30,16 @@ export default function App() {
       </header>
 
       <main className="flex-1 px-5 pb-28">
-        <p className="text-muted-foreground">{tab.blurb}</p>
-        <p className="mt-6 rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-          Coming soon.
-        </p>
+        {tab.id === 'money' ? (
+          <MoneyTab />
+        ) : (
+          <>
+            <p className="text-muted-foreground">{tab.blurb}</p>
+            <p className="mt-6 rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+              Coming soon.
+            </p>
+          </>
+        )}
       </main>
 
       <nav className="fixed inset-x-0 bottom-0 border-t bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur">
