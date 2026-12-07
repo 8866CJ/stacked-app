@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { api } from '@/lib/api'
+import { api, useRefreshOnFocus } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -63,6 +63,7 @@ export default function ProgressTab() {
   useEffect(() => {
     refresh()
   }, [refresh])
+  useRefreshOnFocus(refresh)
 
   async function save(e: FormEvent) {
     e.preventDefault()

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, money, toCents } from '@/lib/api'
+import { api, money, toCents, useRefreshOnFocus } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import type { Food } from './types'
 
-type Item = { foodId: number; name: string; serving: string; servings: number; costCents: number; myCostCents: number }
+type Item = { foodId: number; checked: boolean; name: string; serving: string; servings: number; costCents: number; myCostCents: number }
 type List = { items: Item[]; totals: { costCents: number; myCostCents: number } }
 
 const today = () => new Date().toLocaleDateString('en-CA')
@@ -23,8 +23,6 @@ export default function Groceries() {
   const [list, setList] = useState<List | null>(null)
   const [foods, setFoods] = useState<Food[]>([])
   const [error, setError] = useState('')
-  const key = `stacked.grocery.${from}`
-  const [checked, setChecked] = useState<number[]>(() => JSON.parse(localStorage.getItem(key) ?? '[]'))
   const [editing, setEditing] = useState<number | null>(null)
   const [price, setPrice] = useState('')
 
@@ -41,11 +39,17 @@ export default function Groceries() {
   useEffect(() => {
     refresh()
   }, [refresh])
+  useRefreshOnFocus(refresh)
 
-  function toggle(id: number) {
-    const next = checked.includes(id) ? checked.filter((x) => x !== id) : [...checked, id]
-    setChecked(next)
-    localStorage.setItem(key, JSON.stringify(next))
+  async function toggle(id: number, checked: boolean) {
+    const set = (v: boolean) => setList((l) => l && { ...l, items: l.items.map((i) => (i.foodId === id ? { ...i, checked: v } : i)) })
+    set(checked)
+    try {
+      await api('/api/food/grocery/check', { method: 'PUT', body: { from, foodId: id, checked } })
+    } catch (e) {
+      set(!checked)
+      setError((e as Error).message)
+    }
   }
 
   async function savePrice(id: number) {
@@ -61,7 +65,7 @@ export default function Groceries() {
   }
 
   if (!list) return <p className="text-sm text-muted-foreground">{error || 'Loading…'}</p>
-  const items = [...list.items].sort((a, b) => Number(checked.includes(a.foodId)) - Number(checked.includes(b.foodId)))
+  const items = [...list.items].sort((a, b) => Number(a.checked) - Number(b.checked))
 
   return (
     <div className="flex flex-col gap-4">
@@ -80,12 +84,12 @@ export default function Groceries() {
         <>
           <Card className="gap-0 p-4">
             {items.map((i) => {
-              const done = checked.includes(i.foodId)
+              const done = i.checked
               return (
                 <div key={i.foodId} className={cn('border-t py-1 first:border-t-0', done && 'opacity-50')}>
                   <div className="flex items-center gap-1">
                     <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3">
-                      <input type="checkbox" className="size-6 shrink-0" checked={done} onChange={() => toggle(i.foodId)} />
+                      <input type="checkbox" className="size-6 shrink-0" checked={done} onChange={() => toggle(i.foodId, !done)} />
                       <span className={cn('min-w-0', done && 'line-through')}>
                         <span className="block truncate">{i.name}</span>
                         <span className="block text-xs text-muted-foreground">{qty(i.servings)} × {i.serving}</span>

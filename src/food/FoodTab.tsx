@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
-import { api, money } from '@/lib/api'
+import { api, money, useRefreshOnFocus } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
@@ -46,6 +46,7 @@ export default function FoodTab() {
   useEffect(() => {
     refresh()
   }, [refresh])
+  useRefreshOnFocus(refresh)
 
   function go(d: string) {
     setDate(d)

@@ -244,12 +244,21 @@ food.get('/grocery', async (c) => {
   const u = c.get('userId'), from = date(c.req.query('from'), 'from'), to = date(c.req.query('to'), 'to')
   const days = (Date.parse(to) - Date.parse(from)) / 864e5 + 1
   if (days < 1 || days > 31) bad('Range must be 1-31 days, with to on or after from.')
-  const { results } = await c.env.DB.prepare(`select foodId, name, serving, round(sum(servings), 2) as servings, sum(c) as costCents, sum(case when paid_by = 'me' then c else 0 end) as myCostCents from (
+  const { results } = await c.env.DB.prepare(`select foodId, name, serving, round(sum(servings), 2) as servings, sum(c) as costCents, sum(case when paid_by = 'me' then c else 0 end) as myCostCents,
+      exists (select 1 from grocery_checks g where g.user_id = ?1 and g.list_from = ?2 and g.food_id = foodId) as checked from (
       select f.id as foodId, f.name, f.serving, p.servings, p.paid_by, cast(round(${PRICE_AT} * p.servings) as integer) as c
-      from plan_items p join foods f on f.id = p.food_id where p.user_id = ? and p.date between ? and ?)
-    group by foodId order by name collate nocase`).bind(u, from, to).all<{ costCents: number; myCostCents: number }>()
+      from plan_items p join foods f on f.id = p.food_id where p.user_id = ?1 and p.date between ?2 and ?3)
+    group by foodId order by name collate nocase`).bind(u, from, to).all<{ costCents: number; myCostCents: number; checked: number }>()
   const sum = (k: 'costCents' | 'myCostCents') => results.reduce((a, r) => a + r[k], 0)
-  return c.json({ from, to, items: results, totals: { costCents: sum('costCents'), myCostCents: sum('myCostCents') } })
+  return c.json({ from, to, items: results.map((r) => ({ ...r, checked: !!r.checked })), totals: { costCents: sum('costCents'), myCostCents: sum('myCostCents') } })
+})
+
+food.put('/grocery/check', async (c) => {
+  const u = c.get('userId'), b = await json(c), from = date(b.from, 'from')
+  if (typeof b.checked !== 'boolean') bad('checked must be true or false.')
+  if (!Number.isInteger(b.foodId) || !(await c.env.DB.prepare('select 1 from foods where id = ? and user_id = ?').bind(b.foodId, u).first())) bad('Pick a valid food.')
+  await c.env.DB.prepare(b.checked ? 'insert or ignore into grocery_checks (user_id, list_from, food_id) values (?, ?, ?)' : 'delete from grocery_checks where user_id = ? and list_from = ? and food_id = ?').bind(u, from, b.foodId).run()
+  return c.body(null, 204)
 })
 
 export default food

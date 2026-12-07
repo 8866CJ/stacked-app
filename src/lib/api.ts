@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { authClient } from '@/lib/auth'
 
 export async function api<T>(path: string, init: Omit<RequestInit, 'body'> & { body?: unknown } = {}): Promise<T> {
@@ -25,4 +26,26 @@ export function toCents(input: string): number | null {
   if (!/^(\d+\.?\d*|\.\d+)$/.test(s)) return null
   const cents = Math.round(parseFloat(s) * 100)
   return cents > 0 ? cents : null
+}
+
+/** Calls refresh when the app returns to the foreground (throttled to once per 5s). */
+export function useRefreshOnFocus(refresh: () => void) {
+  const ref = useRef(refresh)
+  useEffect(() => {
+    ref.current = refresh
+  })
+  useEffect(() => {
+    let last = Date.now()
+    const go = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - last < 5000) return
+      last = Date.now()
+      ref.current()
+    }
+    document.addEventListener('visibilitychange', go)
+    window.addEventListener('focus', go)
+    return () => {
+      document.removeEventListener('visibilitychange', go)
+      window.removeEventListener('focus', go)
+    }
+  }, [])
 }

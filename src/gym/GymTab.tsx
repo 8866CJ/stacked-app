@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api } from '@/lib/api'
+import { api, useRefreshOnFocus } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
@@ -53,6 +53,7 @@ export default function GymTab() {
   useEffect(() => {
     loadAll()
   }, [loadAll])
+  useRefreshOnFocus(loadAll)
 
   async function setUnit(unit: Unit) {
     try {

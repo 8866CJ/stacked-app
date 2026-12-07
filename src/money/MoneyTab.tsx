@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { ChevronDown } from 'lucide-react'
-import { api, money, toCents } from '@/lib/api'
+import { api, money, toCents, useRefreshOnFocus } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -61,6 +61,7 @@ export default function MoneyTab() {
   useEffect(() => {
     refresh()
   }, [refresh])
+  useRefreshOnFocus(refresh)
 
   async function add(e: FormEvent) {
     e.preventDefault()

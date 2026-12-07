@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { X } from 'lucide-react'
-import { api, money } from '@/lib/api'
+import { api, money, useRefreshOnFocus } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
@@ -62,7 +62,7 @@ function InstallHint() {
 export default function HomeTab({ onOpen }: { onOpen: (id: string) => void }) {
   const [res, setRes] = useState<{ [K in keyof Data]?: Data[K] | null } | null>(null)
 
-  useEffect(() => {
+  const load = useCallback(() => {
     const d = today()
     Promise.allSettled([
       api<Summary>(`/api/money/summary?today=${d}`),
@@ -78,6 +78,8 @@ export default function HomeTab({ onOpen }: { onOpen: (id: string) => void }) {
       }),
     )
   }, [])
+  useEffect(load, [load])
+  useRefreshOnFocus(load)
 
   const bad = <p className="text-sm text-muted-foreground">Couldn't load</p>
   const loading = <p className="text-sm text-muted-foreground">Loading…</p>
