@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 import Login from './Login'
 import GymTab from './gym/GymTab'
 import MoneyTab from './money/MoneyTab'
+import ProgressTab from './progress/ProgressTab'
 
 const tabs: { id: string; label: string; icon: LucideIcon; blurb: string }[] = [
   { id: 'money', label: 'Money', icon: Wallet, blurb: 'Income, spending and your weekly budget.' },
@@ -35,6 +36,8 @@ export default function App() {
           <MoneyTab />
         ) : tab.id === 'gym' ? (
           <GymTab />
+        ) : tab.id === 'progress' ? (
+          <ProgressTab />
         ) : (
           <>
             <p className="text-muted-foreground">{tab.blurb}</p>
