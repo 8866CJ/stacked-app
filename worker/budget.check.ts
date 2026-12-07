@@ -1,6 +1,6 @@
 // Run: node worker/budget.check.ts
 import assert from 'node:assert/strict'
-import { addDays, available, carryInto, weekStart, weeksBetween } from './budget.ts'
+import { addDays, available, carryInto, reconcile, weekStart, weeksBetween } from './budget.ts'
 
 assert.equal(weekStart('2026-12-07'), '2026-12-07') // Monday
 assert.equal(weekStart('2026-12-13'), '2026-12-07') // Sunday
@@ -28,5 +28,12 @@ const newCarry = carryInto('2026-12-21', s, 19000)
 const s2 = { weeklyBudgetCents: 20000, anchorWeek: '2026-12-21', anchorCarryCents: newCarry }
 assert.equal(carryInto('2026-12-21', s2, 0), 1000) // same carry into the change week
 assert.equal(carryInto('2026-12-28', s2, 5000), 1000 + 20000 - 5000)
+
+// Reconcile: prev $230, +$400 paycheck, -$80 savings, now $500 -> $50 untracked spending.
+assert.deepEqual(reconcile(23000, 40000, 8000, 50000), { spent: 5000, income: 0 })
+assert.deepEqual(reconcile(23000, 0, 0, 23000), { spent: 0, income: 0 }) // zero diff
+assert.deepEqual(reconcile(1000, 0, 0, 3000), { spent: 0, income: 2000 }) // extra income
+assert.deepEqual(reconcile(-1000, 0, 500, -2000), { spent: 500, income: 0 }) // negative balances
+assert.deepEqual(reconcile(0, 0, 0, -700), { spent: 700, income: 0 })
 
 console.log('budget checks passed')

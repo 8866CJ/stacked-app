@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Check } from 'lucide-react'
 import { api, money, toCents } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -20,6 +20,12 @@ export default function Settings({
   const [newCat, setNewCat] = useState('')
   const [edits, setEdits] = useState<Record<number, string>>({})
   const [error, setError] = useState('')
+  const [prefs, setPrefs] = useState({ savingsPct: '20', payWeeks: '2' })
+  useEffect(() => {
+    api<{ savingsPct: number; payWeeks: number }>('/api/money/prefs')
+      .then((p) => setPrefs({ savingsPct: String(p.savingsPct), payWeeks: String(p.payWeeks) }))
+      .catch((e) => setError((e as Error).message))
+  }, [])
 
   async function run(fn: () => Promise<unknown>) {
     setError('')
@@ -44,6 +50,11 @@ export default function Settings({
     })
   }
 
+  function savePrefs(e: FormEvent) {
+    e.preventDefault()
+    run(() => api('/api/money/prefs', { method: 'PUT', body: { savingsPct: Number(prefs.savingsPct), payWeeks: Number(prefs.payWeeks) } }))
+  }
+
   function addCat(e: FormEvent) {
     e.preventDefault()
     const name = newCat.trim()
@@ -64,6 +75,19 @@ export default function Settings({
           <Input className="h-11" inputMode="decimal" placeholder="New amount" value={budget} onChange={(e) => setBudget(e.target.value)} />
           <Button type="submit" className="h-11">Save</Button>
         </div>
+        <p className="text-xs text-muted-foreground">Set automatically when you check in with a paycheck.</p>
+      </form>
+
+      <form onSubmit={savePrefs} className="grid gap-2">
+        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+          Savings per paycheck:
+          <Input className="h-11 w-20" inputMode="numeric" value={prefs.savingsPct} onChange={(e) => setPrefs({ ...prefs, savingsPct: e.target.value })} />%
+        </label>
+        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+          Paid every
+          <Input className="h-11 w-20" inputMode="numeric" value={prefs.payWeeks} onChange={(e) => setPrefs({ ...prefs, payWeeks: e.target.value })} />weeks
+        </label>
+        <Button type="submit" variant="secondary" className="h-11">Save</Button>
       </form>
 
       <div className="grid gap-1">

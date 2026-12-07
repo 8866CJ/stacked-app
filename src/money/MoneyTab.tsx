@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
+import CheckIn from './CheckIn'
 import DeleteButton from './DeleteButton'
 import Settings, { type Category } from './Settings'
 
@@ -16,6 +17,7 @@ type Summary = {
   availableCents: number | null
   spentCents: number
   incomeCents: number
+  savedCents: number
   byCategory: { categoryId: number | null; name: string; cents: number }[]
   weeks: { weekStart: string; spentCents: number }[]
 }
@@ -115,6 +117,8 @@ export default function MoneyTab() {
     <div className="flex flex-col gap-4">
       {loadError && <p role="alert" className="text-sm text-destructive">{loadError}</p>}
 
+      <CheckIn onChange={refresh} />
+
       {s.weeklyBudgetCents === null ? (
         <Card className="p-4">
           <form onSubmit={setBudget} className="grid gap-3">
@@ -136,6 +140,7 @@ export default function MoneyTab() {
             {money(s.weeklyBudgetCents)} budget {s.carryCents < 0 ? '−' : '+'} {money(Math.abs(s.carryCents))} carried − {money(s.spentCents)} spent
           </p>
           <p className="text-sm text-muted-foreground">Income this week: {money(s.incomeCents)}</p>
+          <p className="text-sm text-muted-foreground">Saved so far: {money(s.savedCents)}</p>
         </Card>
       )}
 

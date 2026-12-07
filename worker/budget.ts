@@ -15,3 +15,9 @@ export const carryInto = (week: string, s: BudgetSettings, spentSinceAnchorBefor
 
 export const available = (s: BudgetSettings, carry: number, spentThisWeek: number) =>
   s.weeklyBudgetCents + carry - spentThisWeek
+
+// Balance check: what the account should hold vs what it holds. Positive diff = untracked spending, negative = untracked income.
+export const reconcile = (prevBalance: number, incomeSince: number, expensesSince: number, balance: number) => {
+  const diff = prevBalance + incomeSince - expensesSince - balance
+  return { spent: Math.max(diff, 0), income: Math.max(-diff, 0) }
+}
