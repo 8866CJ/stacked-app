@@ -1,0 +1,60 @@
+import { useState } from 'react'
+import { ChartLine, Dumbbell, LogOut, Utensils, Wallet, type LucideIcon } from 'lucide-react'
+import { authClient } from '@/lib/auth'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
+import Login from './Login'
+
+const tabs: { id: string; label: string; icon: LucideIcon; blurb: string }[] = [
+  { id: 'money', label: 'Money', icon: Wallet, blurb: 'Income, spending and your weekly budget.' },
+  { id: 'food', label: 'Food', icon: Utensils, blurb: 'Meal plans, cost per meal and macros.' },
+  { id: 'gym', label: 'Gym', icon: Dumbbell, blurb: 'Your program, workout log and PRs.' },
+  { id: 'progress', label: 'Progress', icon: ChartLine, blurb: 'Weight log and trends.' },
+]
+
+export default function App() {
+  const { data: session, isPending } = authClient.useSession()
+  const [tab, setTab] = useState(tabs[0])
+
+  if (isPending) return null
+  if (!session) return <Login />
+
+  return (
+    <div className="mx-auto flex min-h-dvh max-w-lg flex-col">
+      <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-2">
+        <h1 className="text-2xl font-bold tracking-tight">{tab.label}</h1>
+        <Button variant="ghost" size="icon" aria-label="Log out" onClick={() => authClient.signOut()}>
+          <LogOut />
+        </Button>
+      </header>
+
+      <main className="flex-1 px-5 pb-28">
+        <p className="text-muted-foreground">{tab.blurb}</p>
+        <p className="mt-6 rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+          Coming soon.
+        </p>
+      </main>
+
+      <nav className="fixed inset-x-0 bottom-0 border-t bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur">
+        <ul className="mx-auto grid max-w-lg grid-cols-4">
+          {tabs.map((t) => (
+            <li key={t.id}>
+              <button
+                type="button"
+                onClick={() => setTab(t)}
+                aria-current={t.id === tab.id ? 'page' : undefined}
+                className={cn(
+                  'flex w-full flex-col items-center gap-1 py-3 text-xs',
+                  t.id === tab.id ? 'text-foreground' : 'text-muted-foreground',
+                )}
+              >
+                <t.icon className="size-6" />
+                {t.label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    </div>
+  )
+}
