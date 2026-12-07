@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { requireUser } from './auth.ts'
-import { EXERCISES, PROGRAM, e1rm, nextTargetKg, restSec, type Session, type Template, type Unit } from './program.ts'
+import { EXERCISES, PROGRAM, e1rm, nextTargetKg, restSec, swapped, type Exercise, type Session, type Template, type Unit } from './program.ts'
 
 const gym = new Hono<{ Bindings: Env; Variables: { userId: string } }>()
 gym.use('*', requireUser)
@@ -20,8 +20,22 @@ const notFound = (c: { json: (b: unknown, s: 404) => Response }) => c.json({ err
 
 type Row = { id: number; template: Template; date: string; finished: number }
 type SetRow = { id: number; workoutId: number; exercise: string; setNo: number; weightKg: number; reps: number }
-const order = (key: string) => EXERCISES.findIndex((e) => e.key === key)
-const nameOf = (key: string) => EXERCISES[order(key)]?.name ?? key
+
+// A user's swaps (slot -> RepDB exercise) replace the slot's exercise; progression key becomes x:<id>.
+type Swaps = Map<string, { id: string; name: string }>
+const getSwaps = async (db: D1Database, u: string): Promise<Swaps> => {
+  const { results } = await db.prepare('select s.slot, e.id, e.name from program_swaps s join exercises e on e.id = s.exercise_id where s.user_id = ?').bind(u).all<{ slot: string; id: string; name: string }>()
+  return new Map(results.map((r) => [r.slot, { id: r.id, name: r.name }]))
+}
+const planFor = (t: Template, sw: Swaps): Exercise[] => PROGRAM[t].map((e) => { const s = sw.get(e.slot); return s ? swapped(e, s.id, s.name) : e })
+// key -> display name: program names for slots, exercises table for x:<id> keys
+const namer = async (db: D1Database, keys: string[]) => {
+  const ids = [...new Set(keys.filter((k) => k.startsWith('x:')).map((k) => k.slice(2)))]
+  const { results } = ids.length ? await db.prepare(`select id, name from exercises where id in (${ids.map(() => '?').join(',')})`).bind(...ids).all<{ id: string; name: string }>() : { results: [] }
+  const m = new Map(results.map((r) => [r.id, r.name]))
+  return (key: string) => EXERCISES.find((e) => e.key === key)?.name ?? m.get(key.slice(2)) ?? key
+}
+const arr = (v: string): string[] => { try { return JSON.parse(v) } catch { return [] } }
 
 const WORKOUT = 'select id, template, date, finished from workouts'
 const SET = 'select id, workout_id as workoutId, exercise, set_no as setNo, weight_kg as weightKg, reps from sets'
@@ -32,16 +46,20 @@ const withSets = async (db: D1Database, u: string, rows: Row[]) => {
   const { results } = rows.length
     ? await db.prepare(`${SET} where user_id = ? and workout_id in (${ids})`).bind(u).all<SetRow>()
     : { results: [] as SetRow[] }
-  return rows.map((r) => ({
+  const [swaps, nameOf] = [await getSwaps(db, u), await namer(db, results.map((s) => s.exercise))]
+  return rows.map((r) => {
+    const keys = planFor(r.template, swaps).map((e) => e.key)
+    const order = (k: string) => (keys.indexOf(k) + 100) % 100 // unknown (swapped-away) keys sort last
+    return {
     id: r.id,
     template: r.template,
     date: r.date,
     finished: !!r.finished,
     sets: results
       .filter((s) => s.workoutId === r.id)
-      .sort((a, b) => order(a.exercise) - order(b.exercise) || a.setNo - b.setNo)
+      .sort((a, b) => order(a.exercise) - order(b.exercise) || a.exercise.localeCompare(b.exercise) || a.setNo - b.setNo)
       .map((s) => ({ id: s.id, exercise: s.exercise, name: nameOf(s.exercise), setNo: s.setNo, weightKg: s.weightKg, reps: s.reps })),
-  }))
+  }})
 }
 
 const getUnit = async (db: D1Database, u: string) =>
@@ -71,9 +89,15 @@ gym.get('/state', async (c) => {
     s.sets.push({ weightKg: r.weightKg, reps: r.reps })
     m.set(r.wid, s)
   }
-  const exercises = PROGRAM[template].map((e) => ({
-    key: e.key, name: e.name, sets: e.sets, reps: e.reps, restSec: restSec(e),
+  const plan = planFor(template, await getSwaps(db, u))
+  const ids = plan.map((e) => e.exerciseId)
+  const { results: ex } = await db.prepare(`select id, primary_muscles as pm, instructions, tips, image_start as a, image_peak as b from exercises where id in (${ids.map(() => '?').join(',')})`)
+    .bind(...ids).all<{ id: string; pm: string; instructions: string; tips: string; a: string | null; b: string | null }>()
+  const how = new Map(ex.map((r) => [r.id, { images: [r.a, r.b].filter(Boolean) as string[], instructions: arr(r.instructions), tips: arr(r.tips), muscles: arr(r.pm).map((m) => m.replaceAll('_', ' ')) }]))
+  const exercises = plan.map((e) => ({
+    key: e.key, slot: e.slot, exerciseId: e.exerciseId, name: e.name, sets: e.sets, reps: e.reps, restSec: restSec(e),
     targetKg: nextTargetKg([...(history[e.key]?.values() ?? [])], e, unit),
+    howTo: how.get(e.exerciseId) ?? null,
   }))
   return c.json({ unit, active: act, plan: { template, exercises } })
 })
@@ -94,7 +118,7 @@ gym.post('/workouts/:id/sets', async (c) => {
   const w = await db.prepare(`${WORKOUT} where id = ? and user_id = ? and finished = 0`).bind(wid, u).first<Row>()
   if (!w) return notFound(c)
   const ex = typeof b.exercise === 'string' ? b.exercise : ''
-  if (!PROGRAM[w.template].some((e) => e.key === ex)) bad('That exercise is not in this workout.')
+  if (!planFor(w.template, await getSwaps(db, u)).some((e) => e.key === ex)) bad('That exercise is not in this workout.')
   const { setNo, weightKg, reps } = b
   if (!Number.isInteger(setNo) || (setNo as number) < 1 || (setNo as number) > 10) bad('Set number must be 1-10.')
   if (typeof weightKg !== 'number' || !(weightKg >= 0 && weightKg <= 500)) bad('Weight must be 0-500 kg.')
@@ -111,7 +135,7 @@ gym.post('/workouts/:id/sets', async (c) => {
     if (wk > Math.max(0, ...prev.filter((p) => p.reps >= r).map((p) => p.weightKg))) prs.push({ kind: 'weight', reps: r, valueKg: wk })
     if (e1rm(wk, r) > Math.max(...prev.map((p) => e1rm(p.weightKg, p.reps)))) prs.push({ kind: 'e1rm', reps: null, valueKg: e1rm(wk, r) })
   }
-  return c.json({ set: { ...row!, name: nameOf(ex) }, prs })
+  return c.json({ set: { ...row!, name: (await namer(db, [ex]))(ex) }, prs })
 })
 
 gym.delete('/sets/:id', async (c) => {
@@ -143,14 +167,49 @@ gym.get('/prs', async (c) => {
   const u = c.get('userId')
   const { results } = await c.env.DB.prepare(`select s.exercise, s.weight_kg as weightKg, s.reps, w.date from sets s join workouts w on w.id = s.workout_id
     where s.user_id = ? and w.user_id = ? and w.finished = 1 order by w.date, w.id`).bind(u, u).all<{ exercise: string; weightKg: number; reps: number; date: string }>()
-  return c.json(EXERCISES.flatMap((e) => {
-    const rows = results.filter((r) => r.exercise === e.key)
-    if (!rows.length) return []
+  const keys = [...new Set(results.map((r) => r.exercise))].sort((a, b) => (EXERCISES.findIndex((e) => e.key === a) + 100) % 100 - (EXERCISES.findIndex((e) => e.key === b) + 100) % 100 || a.localeCompare(b))
+  const nameOf = await namer(c.env.DB, keys)
+  return c.json(keys.flatMap((key) => {
+    const rows = results.filter((r) => r.exercise === key)
     const best = rows.reduce((a, r) => (e1rm(r.weightKg, r.reps) > e1rm(a.weightKg, a.reps) ? r : a))
     const byReps = new Map<number, { reps: number; weightKg: number; date: string }>()
     for (const r of rows) if (r.weightKg > (byReps.get(r.reps)?.weightKg ?? -1)) byReps.set(r.reps, { reps: r.reps, weightKg: r.weightKg, date: r.date })
-    return [{ exercise: e.key, name: e.name, bestE1rmKg: e1rm(best.weightKg, best.reps), bestE1rmDate: best.date, byReps: [...byReps.values()].sort((a, b) => a.reps - b.reps) }]
+    return [{ exercise: key, name: nameOf(key), bestE1rmKg: e1rm(best.weightKg, best.reps), bestE1rmDate: best.date, byReps: [...byReps.values()].sort((a, b) => a.reps - b.reps) }]
   }))
+})
+
+// Swap candidates for one program slot (imported rows only; no bulk listing of the table).
+const slotOf = (v: string) => EXERCISES.find((e) => e.key === v)
+const CAND = 'select id, name, equipment, primary_muscles as pm, image_start as image from exercises where slots like ? and id != ? order by name'
+
+gym.get('/swaps/:slot', async (c) => {
+  const db = c.env.DB, u = c.get('userId'), def = slotOf(c.req.param('slot'))
+  if (!def) return notFound(c)
+  const { results } = await db.prepare(CAND).bind(`%,${def.slot},%`, def.exerciseId).all<{ id: string; name: string; equipment: string; pm: string; image: string | null }>()
+  const d = await db.prepare('select name, image_start as image from exercises where id = ?').bind(def.exerciseId).first<{ name: string; image: string | null }>()
+  const cur = await db.prepare('select exercise_id as id from program_swaps where user_id = ? and slot = ?').bind(u, def.slot).first<{ id: string }>()
+  return c.json({
+    current: cur?.id ?? null,
+    default: { exerciseId: def.exerciseId, name: d?.name ?? def.name, image: d?.image ?? null },
+    candidates: results.map((r) => ({ exerciseId: r.id, name: r.name, equipment: r.equipment.replaceAll('_', ' '), muscles: arr(r.pm).map((m) => m.replaceAll('_', ' ')), image: r.image })),
+  })
+})
+
+gym.put('/swaps/:slot', async (c) => {
+  const db = c.env.DB, u = c.get('userId'), def = slotOf(c.req.param('slot'))
+  if (!def) return notFound(c)
+  const eid = (await json(c)).exerciseId
+  if (eid !== null && typeof eid !== 'string') bad('exerciseId must be a string or null.')
+  // Swapping mid-workout would orphan sets already logged under the old exercise.
+  if (await db.prepare('select 1 from workouts where user_id = ? and finished = 0').bind(u).first())
+    return c.json({ error: 'Finish or discard your current workout before swapping.' }, 409)
+  if (eid === null || eid === def.exerciseId) await db.prepare('delete from program_swaps where user_id = ? and slot = ?').bind(u, def.slot).run()
+  else {
+    const ok = await db.prepare('select 1 as ok from exercises where id = ? and slots like ?').bind(eid, `%,${def.slot},%`).first()
+    if (!ok) bad('That exercise is not an option for this slot.')
+    await db.prepare('insert into program_swaps (user_id, slot, exercise_id) values (?, ?, ?) on conflict (user_id, slot) do update set exercise_id = excluded.exercise_id').bind(u, def.slot, eid).run()
+  }
+  return c.body(null, 204)
 })
 
 export default gym

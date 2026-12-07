@@ -4,9 +4,9 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import type { Food } from './types'
+import { fmtDay, type Food } from './types'
 
-type Item = { foodId: number; checked: boolean; name: string; serving: string; servings: number; costCents: number; myCostCents: number }
+type Item = { foodId: number; store: 'costco' | 'publix'; checked: boolean; name: string; serving: string; servings: number; costCents: number; myCostCents: number }
 type List = { items: Item[]; totals: { costCents: number; myCostCents: number } }
 
 const today = () => new Date().toLocaleDateString('en-CA')
@@ -15,11 +15,17 @@ const addDays = (d: string, n: number) => {
   x.setDate(x.getDate() + n)
   return x.toLocaleDateString('en-CA')
 }
+const monday = () => {
+  const dow = new Date().getDay()
+  return addDays(today(), dow === 0 ? -6 : 1 - dow)
+}
+const STORES = [['costco', 'Costco'], ['publix', 'Publix']] as const
 const qty = (n: number) => String(Math.round(n * 10) / 10)
 
 export default function Groceries() {
-  const [days, setDays] = useState(7)
-  const from = today()
+  const [next, setNext] = useState(false)
+  const from = addDays(monday(), next ? 7 : 0), to = addDays(from, 6)
+  const [shared, setShared] = useState('')
   const [list, setList] = useState<List | null>(null)
   const [foods, setFoods] = useState<Food[]>([])
   const [error, setError] = useState('')
@@ -28,14 +34,14 @@ export default function Groceries() {
 
   const refresh = useCallback(async () => {
     try {
-      const [l, f] = await Promise.all([api<List>(`/api/food/grocery?from=${from}&to=${addDays(from, days - 1)}`), api<Food[]>('/api/food/foods')])
+      const [l, f] = await Promise.all([api<List>(`/api/food/grocery?from=${from}&to=${to}`), api<Food[]>('/api/food/foods')])
       setList(l)
       setFoods(f)
       setError('')
     } catch (e) {
       setError((e as Error).message)
     }
-  }, [from, days])
+  }, [from, to])
   useEffect(() => {
     refresh()
   }, [refresh])
@@ -64,14 +70,33 @@ export default function Groceries() {
     }
   }
 
+  async function share() {
+    const sub = (s: string) => list!.items.filter((i) => i.store === s)
+    const title = `Groceries for ${fmtDay(from)}–${fmtDay(to)}`
+    const nl = String.fromCharCode(10)
+    const body = STORES.filter(([s]) => sub(s).length)
+      .map(([s, l]) => [l, ...sub(s).map((i) => `${i.name} — ${qty(i.servings)} × ${i.serving}`)].join(nl))
+      .join(nl + nl)
+    const text = [`Parents' list`, '', body, '', `Est. total ${money(list!.totals.costCents)}`].join(nl)
+    try {
+      if (navigator.share) await navigator.share({ title, text })
+      else {
+        await navigator.clipboard.writeText(title + nl + nl + text)
+        setShared('Copied')
+      }
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') setShared("Couldn't share")
+    }
+  }
+
   if (!list) return <p className="text-sm text-muted-foreground">{error || 'Loading…'}</p>
   const items = [...list.items].sort((a, b) => Number(a.checked) - Number(b.checked))
 
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
-        {([[7, 'This week (7 days)'], [14, '14 days']] as const).map(([n, l]) => (
-          <button key={n} type="button" aria-pressed={days === n} onClick={() => setDays(n)} className={cn('h-11 rounded-md text-sm font-medium', days === n ? 'bg-background text-foreground shadow' : 'text-muted-foreground')}>
+        {([[false, 'This week'], [true, 'Next week']] as const).map(([n, l]) => (
+          <button key={l} type="button" aria-pressed={next === n} onClick={() => setNext(n)} className={cn('h-11 rounded-md text-sm font-medium', next === n ? 'bg-background text-foreground shadow' : 'text-muted-foreground')}>
             {l}
           </button>
         ))}
@@ -79,11 +104,16 @@ export default function Groceries() {
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
       {items.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Nothing planned in the next {days} days — plan meals to build your list.</p>
+        <p className="text-sm text-muted-foreground">Nothing planned for {fmtDay(from)}–{fmtDay(to)} — plan meals to build your list.</p>
       ) : (
         <>
-          <Card className="gap-0 p-4">
-            {items.map((i) => {
+          {STORES.map(([store, label]) => {
+            const group = items.filter((i) => i.store === store)
+            if (!group.length) return null
+            return (
+          <Card key={store} className="gap-0 p-4">
+            <p className="flex justify-between pb-1 font-medium"><span>{label}</span><span>{money(group.reduce((a, i) => a + i.costCents, 0))}</span></p>
+            {group.map((i) => {
               const done = i.checked
               return (
                 <div key={i.foodId} className={cn('border-t py-1 first:border-t-0', done && 'opacity-50')}>
@@ -120,8 +150,12 @@ export default function Groceries() {
               )
             })}
           </Card>
-          <Card className="p-4">
+            )
+          })}
+          <Card className="gap-2 p-4">
             <p className="font-medium">Est. total {money(list.totals.costCents)} · Family {money(list.totals.costCents - list.totals.myCostCents)} · You {money(list.totals.myCostCents)}</p>
+            <Button variant="outline" className="h-11" onClick={share}>Share list</Button>
+            {shared && <p role="status" className="text-sm text-muted-foreground">{shared}</p>}
           </Card>
         </>
       )}

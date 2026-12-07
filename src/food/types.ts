@@ -9,11 +9,24 @@ export type Item = {
   servings: number
   paidBy: 'me' | 'family'
   logged: boolean
+  recipe: string | null
   cal: number
   protein: number
   fat: number
   carbs: number
   costCents: number
+}
+export type Recipe = {
+  id: string
+  name: string
+  meals: Meal[]
+  components: { food: string; servings: number }[]
+  pantry: string[]
+  steps: string[]
+  minutes: number
+  source?: { name: string; url: string }
+  cal: number
+  protein: number
 }
 export type Targets = { cal: number; protein: number; fat: number; carbs: number }
 export type Day = {

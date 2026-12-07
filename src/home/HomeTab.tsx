@@ -10,7 +10,9 @@ import type { Day } from '@/food/types'
 
 type Summary = { weeklyBudgetCents: number | null; availableCents: number | null }
 type Gym = { state: { unit: Unit; active: Workout | null; plan: { template: 'A' | 'B'; exercises: PlanExercise[] } }; doneToday: boolean }
-type Data = { money: Summary; food: Day; gym: Gym; weight: { unit: Unit; rows: Entry[] } }
+type GoalInfo = { goal: string; suggestion: { deltaCal: number; reason: string } | null }
+const GOAL_NAME: Record<string, string> = { lean_bulk: 'Lean bulk', recomp: 'Recomp', maintain: 'Maintain', cut: 'Cut' }
+type Data = { money: Summary; food: Day; gym: Gym; weight: { unit: Unit; rows: Entry[] }; goals: GoalInfo }
 
 type Prompt = Event & { prompt: () => Promise<unknown> }
 let installPrompt: Prompt | null = null
@@ -68,18 +70,29 @@ export default function HomeTab({ onOpen }: { onOpen: (id: string) => void }) {
       api<Summary>(`/api/money/summary?today=${d}`),
       api<Day>(`/api/food/day?date=${d}`),
       Promise.all([api<Gym['state']>('/api/gym/state'), api<Workout[]>('/api/gym/history')]),
+      api<GoalInfo>(`/api/goals?today=${d}`),
       Promise.all([api<(Entry & { id: number })[]>('/api/progress/weights'), api<{ unit: Unit }>('/api/prefs')]),
-    ]).then(([m, f, g, w]) =>
+    ]).then(([m, f, g, gl, w]) =>
       setRes({
         money: m.status === 'fulfilled' ? m.value : null,
         food: f.status === 'fulfilled' ? f.value : null,
         gym: g.status === 'fulfilled' ? { state: g.value[0], doneToday: g.value[1][0]?.date === d } : null,
+        goals: gl.status === 'fulfilled' ? gl.value : null,
         weight: w.status === 'fulfilled' ? { rows: w.value[0], unit: w.value[1].unit } : null,
       }),
     )
   }, [])
   useEffect(load, [load])
   useRefreshOnFocus(load)
+
+  async function goalAction(path: 'adjust' | 'dismiss', deltaCal?: number) {
+    try {
+      await api(`/api/goals/${path}`, { method: 'POST', body: { today: today(), deltaCal } })
+    } catch {
+      /* card stays; user can retry */
+    }
+    load()
+  }
 
   const bad = <p className="text-sm text-muted-foreground">Couldn't load</p>
   const loading = <p className="text-sm text-muted-foreground">Loading…</p>
@@ -102,7 +115,7 @@ export default function HomeTab({ onOpen }: { onOpen: (id: string) => void }) {
         <div className="h-2 rounded-full bg-muted">
           <div className="h-2 rounded-full bg-primary" style={{ width: `${f.targets.protein > 0 ? Math.min(100, (f.totals.protein / f.targets.protein) * 100) : 0}%` }} />
         </div>
-        <p className="text-sm text-muted-foreground">{num(f.totals.cal)} / {num(f.targets.cal)} calories</p>
+        <p className="text-sm text-muted-foreground">{num(f.totals.cal)} / {num(f.targets.cal)} calories{res.goals && ` · ${GOAL_NAME[res.goals.goal]}`}</p>
       </>
     )
 
@@ -141,6 +154,16 @@ export default function HomeTab({ onOpen }: { onOpen: (id: string) => void }) {
   return (
     <div className="flex flex-col gap-4">
       <InstallHint />
+      {res?.goals?.suggestion && (
+        <Card className="gap-2 p-4">
+          <p className="font-medium">Weekly calorie check-in</p>
+          <p className="text-sm text-muted-foreground">{res.goals.suggestion.reason}</p>
+          <div className="flex gap-2">
+            <Button className="h-11 flex-1" onClick={() => goalAction('adjust', res.goals!.suggestion!.deltaCal)}>Apply ({res.goals.suggestion.deltaCal > 0 ? '+' : ''}{res.goals.suggestion.deltaCal} cal)</Button>
+            <Button variant="outline" className="h-11" onClick={() => goalAction('dismiss')}>Not now</Button>
+          </div>
+        </Card>
+      )}
       <Tile title="Money" onClick={() => onOpen('money')}>{moneyBody}</Tile>
       <Tile title="Food today" onClick={() => onOpen('food')}>{foodBody}</Tile>
       <Tile title="Gym" onClick={() => onOpen('gym')}>{gymBody}</Tile>

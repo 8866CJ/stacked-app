@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
+import { HowToButton } from './HowTo'
 import { fmtDate, fmtW, toDisplay, toKg, type NewPr, type PlanExercise, type SetRow, type Unit, type Workout } from './units'
 
 type Edit = { w?: string; r?: string }
@@ -109,6 +110,7 @@ export default function Logger({
               {e.sets}×{e.reps} · rest {Math.round((e.restSec / 60) * 10) / 10} min
             </p>
           </div>
+          <HowToButton e={e} />
           {Array.from({ length: e.sets }, (_, i) => i + 1).map((n) => {
             const l = logged(e.key, n)
             const k = `${e.key}:${n}`

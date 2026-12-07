@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
 import Logger from './Logger'
+import { HowToButton, SwapButton } from './HowTo'
 import RestTimer from './RestTimer'
 import { fmtDate, fmtW, toDisplay, type PlanExercise, type PrRow, type Unit, type Workout } from './units'
 
@@ -111,9 +112,16 @@ export default function GymTab() {
         <Card className="gap-2 p-4">
           <h2 className="font-medium">Next up: Workout {plan.template}</h2>
           {plan.exercises.map((e) => (
-            <p key={e.key} className="text-sm">
-              {e.name} — {e.sets}×{e.reps} {e.targetKg === null ? '· pick a starting weight' : `@ ${fmtW(e.targetKg, unit)}`}
-            </p>
+            <div key={e.key} className="flex flex-col gap-1">
+              <p className="text-sm">
+                {e.name} — {e.sets}×{e.reps} {e.targetKg === null ? '· pick a starting weight' : `@ ${fmtW(e.targetKg, unit)}`}
+              </p>
+              {/* Buttons sit side by side; any opened panel wraps to its own full-width row. */}
+              <div className="flex flex-wrap gap-2 [&>*:not(button)]:basis-full">
+                <HowToButton e={e} />
+                <SwapButton e={e} onSwapped={loadState} />
+              </div>
+            </div>
           ))}
           {plan.exercises.some((e) => e.targetKg === null) && (
             <p className="text-sm text-muted-foreground">
@@ -154,6 +162,10 @@ export default function GymTab() {
           </div>
         ))}
       </Card>
+
+      <p className="text-center text-xs text-muted-foreground">
+        <a href="https://repdb.co" target="_blank" rel="noreferrer" className="underline">Exercise data by RepDB (repdb.co)</a>
+      </p>
 
       {restEnd !== null && (
         <RestTimer

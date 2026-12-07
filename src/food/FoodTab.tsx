@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils'
 import FoodLibrary from './FoodLibrary'
 import Groceries from './Groceries'
 import MealCard from './MealCard'
-import { r, type Day, type Food, type Meal } from './types'
+import { r, type Day, type Food, type Meal, type Recipe } from './types'
 
 const today = () => new Date().toLocaleDateString('en-CA')
 const addDays = (d: string, n: number) => {
@@ -30,6 +30,8 @@ export default function FoodTab() {
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const [open, setOpen] = useState(false)
+  const [recipes, setRecipes] = useState<Recipe[]>([])
+  const [plan, setPlan] = useState<{ msg: string; confirm: boolean }>({ msg: '', confirm: false })
   const [view, setView] = useState<'plan' | 'groceries'>('plan')
 
   const refresh = useCallback(async () => {
@@ -46,11 +48,30 @@ export default function FoodTab() {
   useEffect(() => {
     refresh()
   }, [refresh])
+  useEffect(() => {
+    api<Recipe[]>('/api/food/recipes').then(setRecipes, () => {})
+  }, [])
   useRefreshOnFocus(refresh)
 
   function go(d: string) {
     setDate(d)
     setNote('')
+    setPlan({ msg: '', confirm: false })
+  }
+
+  // week = Monday of the viewed date; 409 means it already has meals, so ask before replacing
+  async function autoPlan(replace: boolean) {
+    const dow = new Date(date + 'T00:00:00').getDay()
+    const weekStart = addDays(date, dow === 0 ? -6 : 1 - dow)
+    try {
+      const res = await fetch('/api/food/plan-week', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ weekStart, replace }) })
+      if (res.status === 409) return setPlan({ msg: '', confirm: true })
+      if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `Request failed (${res.status})`)
+      setPlan({ msg: `Planned 7 days — about ${day?.targets.cal.toLocaleString('en-US')} cal and ${day?.targets.protein} g protein a day`, confirm: false })
+      await refresh()
+    } catch (e) {
+      setPlan({ msg: (e as Error).message, confirm: false })
+    }
   }
 
   async function logToMoney() {
@@ -111,6 +132,21 @@ export default function FoodTab() {
         {date !== today() && <Button variant="outline" className="h-11" onClick={() => go(today())}>Today</Button>}
       </div>
 
+      <div className="grid gap-2">
+        {plan.confirm ? (
+          <div className="grid gap-2 rounded-lg border p-3">
+            <p className="text-sm font-medium">Replace this week&apos;s plan?</p>
+            <div className="grid grid-cols-2 gap-2">
+              <Button className="h-11" onClick={() => autoPlan(true)}>Replace</Button>
+              <Button variant="outline" className="h-11" onClick={() => setPlan({ msg: '', confirm: false })}>Keep it</Button>
+            </div>
+          </div>
+        ) : (
+          <Button variant="outline" className="h-11" onClick={() => autoPlan(false)}>Auto-plan this week</Button>
+        )}
+        {plan.msg && <p role="status" className="text-sm text-muted-foreground">{plan.msg}</p>}
+      </div>
+
       <Card className="gap-3 p-4">
         {bars.map(([name, val, target, unit, main]) => (
           <div key={name} className="grid gap-1">
@@ -130,7 +166,7 @@ export default function FoodTab() {
       </Card>
 
       {MEALS.map(([meal, title]) => (
-        <MealCard key={meal} meal={meal} title={title} date={date} items={day.items.filter((i) => i.meal === meal)} foods={foods} onChange={refresh} />
+        <MealCard key={meal} meal={meal} title={title} date={date} items={day.items.filter((i) => i.meal === meal)} foods={foods} recipes={recipes} onChange={refresh} />
       ))}
 
       <Card className="gap-2 p-4">

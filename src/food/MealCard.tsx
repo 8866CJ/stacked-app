@@ -6,14 +6,16 @@ import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import DeleteButton from '@/money/DeleteButton'
-import { num, r, select, type Food, type Item, type Meal } from './types'
+import RecipeHow from './RecipeHow'
+import { num, r, select, type Food, type Item, type Meal, type Recipe } from './types'
 
-export default function MealCard({ meal, title, date, items, foods, onChange }: {
+export default function MealCard({ meal, title, date, items, foods, recipes, onChange }: {
   meal: Meal
   title: string
   date: string
   items: Item[]
   foods: Food[]
+  recipes: Recipe[]
   onChange: () => Promise<void>
 }) {
   const [foodId, setFoodId] = useState('')
@@ -49,8 +51,9 @@ export default function MealCard({ meal, title, date, items, foods, onChange }: 
           <span className="text-xs text-muted-foreground">{r(sum('protein'))} g protein · {r(sum('cal'))} cal · {money(sum('costCents'))}</span>
         )}
       </div>
-      {items.map((i) => (
+      {items.map((i, n) => (
         <div key={i.id} className="grid gap-1 border-t pt-2">
+          {i.recipe && items[n - 1]?.recipe !== i.recipe && <RecipeHow recipe={recipes.find((x) => x.id === i.recipe)} />}
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <p className="truncate">{i.name}</p>

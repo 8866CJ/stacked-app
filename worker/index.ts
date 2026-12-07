@@ -4,6 +4,7 @@ import gym from './gym.ts'
 import money from './money.ts'
 import prefs from './prefs.ts'
 import food from './food.ts'
+import goals from './goals.ts'
 import progress from './progress.ts'
 
 const app = new Hono<{ Bindings: Env }>().basePath('/api')
@@ -16,5 +17,6 @@ app.route('/gym', gym)
 app.route('/prefs', prefs)
 app.route('/progress', progress)
 app.route('/food', food)
+app.route('/goals', goals)
 
 export default app

@@ -29,3 +29,7 @@ dist-ssr
 !.dev.vars.example
 .env*
 !.env.example
+
+# RepDB data must never be committed (license)
+exercises.json
+exercise-images/

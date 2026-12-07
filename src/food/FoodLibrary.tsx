@@ -3,6 +3,7 @@ import { api, money } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import DeleteButton from '@/money/DeleteButton'
+import { cn } from '@/lib/utils'
 import { fmtDay, num, r, type Food, type Targets } from './types'
 
 const FIELDS = [
@@ -85,6 +86,14 @@ function Price({ f }: { f: Food }) {
   )
 }
 
+type GoalInfo = { goal: string; maintenanceCal: number; targets: Targets }
+const GOAL_OPTS = [
+  ['lean_bulk', 'Lean bulk', 'Gain muscle slowly, minimal fat (+0.25–0.5 lb/week)'],
+  ['recomp', 'Recomp', 'Hold weight while training adds muscle'],
+  ['maintain', 'Maintain', 'Stay at your current weight'],
+  ['cut', 'Cut', "Small deficit only — you're still growing"],
+] as const
+
 export default function FoodLibrary({ foods, targets, onChange }: { foods: Food[]; targets: Targets; onChange: () => Promise<void> }) {
   const [t, setT] = useState({ cal: String(targets.cal), protein: String(targets.protein), fat: String(targets.fat), carbs: String(targets.carbs) })
   const [msg, setMsg] = useState('')
@@ -103,6 +112,23 @@ export default function FoodLibrary({ foods, targets, onChange }: { foods: Food[
     }
   }
 
+  const [info, setInfo] = useState<GoalInfo | null>(null)
+  useEffect(() => {
+    api<GoalInfo>(`/api/goals?today=${new Date().toLocaleDateString('en-CA')}`).then(setInfo).catch(() => {})
+  }, [])
+
+  async function pickGoal(goal: string) {
+    try {
+      const g = await api<GoalInfo>('/api/goals', { method: 'PUT', body: { goal, today: new Date().toLocaleDateString('en-CA') } })
+      setInfo(g)
+      setT({ cal: String(g.targets.cal), protein: String(g.targets.protein), fat: String(g.targets.fat), carbs: String(g.targets.carbs) })
+      await onChange()
+      setMsg('Targets recalculated.')
+    } catch (err) {
+      setMsg((err as Error).message)
+    }
+  }
+
   const save = (id: number | null) => async (body: object) => {
     await api(id === null ? '/api/food/foods' : `/api/food/foods/${id}`, { method: id === null ? 'POST' : 'PATCH', body })
     setEditing(null)
@@ -111,8 +137,22 @@ export default function FoodLibrary({ foods, targets, onChange }: { foods: Food[
 
   return (
     <div className="mt-2 grid gap-5">
+      <div className="grid gap-2">
+        <h3 className="font-medium">Goal</h3>
+        <div className="grid grid-cols-2 gap-2">
+          {GOAL_OPTS.map(([k, label, desc]) => (
+            <Button key={k} type="button" variant={info?.goal === k ? 'default' : 'outline'} aria-pressed={info?.goal === k} disabled={!info} onClick={() => pickGoal(k)} className={cn('h-auto flex-col items-start gap-0.5 whitespace-normal py-2 text-left')}>
+              <span>{label}</span>
+              <span className="text-xs font-normal opacity-80">{desc}</span>
+            </Button>
+          ))}
+        </div>
+        {info && <p className="text-sm text-muted-foreground">Maintenance estimate: {info.maintenanceCal.toLocaleString('en-US')} cal · adjusts from your weight trend</p>}
+      </div>
+
       <form onSubmit={saveTargets} className="grid gap-2">
-        <h3 className="font-medium">Daily targets</h3>
+        <h3 className="font-medium">Custom targets</h3>
+        <p className="text-sm text-muted-foreground">Picking a goal above recalculates these.</p>
         <div className="grid grid-cols-2 gap-2">
           {([['cal', 'Calories'], ['protein', 'Protein (g)'], ['carbs', 'Carbs (g)'], ['fat', 'Fat (g)']] as const).map(([k, label]) => (
             <Input key={k} className="h-11" inputMode="decimal" aria-label={label} placeholder={label} value={t[k]} onChange={(e) => setT({ ...t, [k]: e.target.value })} />

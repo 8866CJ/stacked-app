@@ -1,35 +1,39 @@
 export type Unit = 'lb' | 'kg'
 export type Template = 'A' | 'B'
 type Kind = 'main-lower' | 'main-upper' | 'accessory' | 'accessory-lower'
-export type Exercise = { key: string; name: string; sets: number; reps: number; kind: Kind }
+/** key = progression identity (the slot, or 'x:<repdbId>' when swapped); slot = which program slot it fills. */
+export type Exercise = { key: string; slot: string; exerciseId: string; name: string; sets: number; reps: number; kind: Kind }
 export type Session = { weightKg: number; sets: { weightKg: number; reps: number }[] }
 
-const x = (key: string, name: string, sets: number, reps: number, kind: Kind): Exercise => ({ key, name, sets, reps, kind })
+const x = (key: string, exerciseId: string, name: string, sets: number, reps: number, kind: Kind): Exercise => ({ key, slot: key, exerciseId, name, sets, reps, kind })
 
 export const PROGRAM: Record<Template, Exercise[]> = {
   A: [
-    x('squat', 'Back Squat', 3, 5, 'main-lower'),
-    x('bench', 'Bench Press', 3, 5, 'main-upper'),
-    x('row', 'Barbell Row', 3, 8, 'main-upper'),
-    x('leg_curl', 'Leg Curl', 2, 12, 'accessory'),
-    x('db_curl', 'Dumbbell Curl', 2, 12, 'accessory'),
+    x('squat', 'squat', 'Back Squat', 3, 5, 'main-lower'),
+    x('bench', 'bench-press', 'Bench Press', 3, 5, 'main-upper'),
+    x('row', 'barbell-row', 'Barbell Row', 3, 8, 'main-upper'),
+    x('leg_curl', 'leg-curl', 'Leg Curl', 2, 12, 'accessory'),
+    x('db_curl', 'bicep-curl', 'Dumbbell Curl', 2, 12, 'accessory'),
   ],
   B: [
-    x('rdl', 'Romanian Deadlift', 3, 8, 'main-lower'),
-    x('ohp', 'Overhead Press', 3, 5, 'main-upper'),
-    x('pulldown', 'Lat Pulldown', 3, 10, 'accessory'),
-    x('leg_press', 'Leg Press', 3, 10, 'accessory-lower'),
-    x('pushdown', 'Triceps Pushdown', 2, 12, 'accessory'),
+    x('rdl', 'romanian-deadlift', 'Romanian Deadlift', 3, 8, 'main-lower'),
+    x('ohp', 'ohp', 'Overhead Press', 3, 5, 'main-upper'),
+    x('pulldown', 'lat-pulldown', 'Lat Pulldown', 3, 10, 'accessory'),
+    x('leg_press', 'leg-press', 'Leg Press', 3, 10, 'accessory-lower'),
+    x('pushdown', 'tricep-pushdown', 'Triceps Pushdown', 2, 12, 'accessory'),
   ],
 }
 export const EXERCISES = [...PROGRAM.A, ...PROGRAM.B]
+
+/** A user's swap replaces the slot's exercise but keeps its sets/reps/kind; progression is tracked per real exercise. */
+export const swapped = (e: Exercise, exerciseId: string, name: string): Exercise => ({ ...e, key: 'x:' + exerciseId, exerciseId, name })
 
 export const restSec = (e: Exercise) => (e.kind.startsWith('main') ? 180 : 90)
 
 const LB = 2.20462
 const toUnit = (kg: number, u: Unit) => (u === 'lb' ? kg * LB : kg)
 const toKg = (v: number, u: Unit) => (u === 'lb' ? v / LB : v)
-const isLower = (e: Exercise) => e.key === 'squat' || e.key === 'rdl' || e.key === 'leg_press'
+const isLower = (e: Exercise) => e.kind.endsWith('lower')
 const roundTo = (kg: number, u: Unit) => {
   const step = u === 'lb' ? 5 : 2.5
   return toKg(Math.round(toUnit(kg, u) / step) * step, u)

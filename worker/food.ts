@@ -1,47 +1,51 @@
 import { Hono } from 'hono'
 import { requireUser } from './auth.ts'
+import { available } from './recipes.ts'
+import { planWeek, SCHOOL } from './mealplan.ts'
 
 const food = new Hono<{ Bindings: Env; Variables: { userId: string } }>()
 food.use('*', requireUser)
 
 const SEED_TARGETS = [3200, 170, 90, 420]
-// name, serving, cal, protein, fat, carbs, price_cents (Publix/Costco estimates)
-const SEED_FOODS: [string, string, number, number, number, number, number][] = [
-  ['Chicken breast', '4 oz raw', 120, 26, 1.5, 0, 90],
-  ['Chicken thighs (boneless)', '4 oz raw', 160, 21, 8, 0, 75],
-  ['Chicken nuggets (frozen)', '5 pieces', 230, 13, 14, 13, 90],
-  ['Egg', '1 large', 70, 6, 5, 0, 30],
-  ['Ground beef 85/15', '4 oz raw', 240, 21, 17, 0, 140],
-  ['Hamburger bun', '1 bun', 120, 4, 2, 22, 35],
-  ['White rice', '1 cup cooked', 205, 4, 0.4, 45, 20],
-  ['Pasta', '2 oz dry', 200, 7, 1, 42, 25],
-  ['Bread', '1 slice', 80, 4, 1, 15, 15],
-  ['Bagel', '1 bagel', 270, 10, 1.5, 53, 75],
-  ['Flour tortilla', '1 large', 210, 5, 5, 36, 30],
-  ['Potato', '1 medium', 160, 4, 0, 37, 50],
-  ['Fries (frozen)', '3 oz', 130, 2, 5, 20, 30],
-  ['Milk 2%', '1 cup', 120, 8, 5, 12, 30],
-  ['Peanut butter', '2 tbsp', 190, 7, 16, 7, 20],
-  ['Protein bar', '1 bar', 200, 20, 7, 22, 150],
-  ['Granola bar', '1 bar', 190, 4, 7, 29, 50],
-  ['Broccoli', '1 cup', 30, 2.5, 0.3, 6, 50],
-  ['Side salad', '2 cups greens', 20, 1.5, 0, 4, 75],
-  ['Apple', '1 medium', 95, 0.5, 0.3, 25, 70],
-  ['Green grapes', '1 cup', 105, 1, 0.2, 27, 90],
+// name, serving, cal, protein, fat, carbs, price_cents (Publix/Costco estimates), store
+export const SEED_FOODS: [string, string, number, number, number, number, number, 'costco' | 'publix'][] = [
+  ['Chicken breast', '4 oz raw', 120, 26, 1.5, 0, 90, 'costco'],
+  ['Chicken thighs (boneless)', '4 oz raw', 160, 21, 8, 0, 75, 'costco'],
+  ['Chicken nuggets (frozen)', '5 pieces', 230, 13, 14, 13, 90, 'costco'],
+  ['Egg', '1 large', 70, 6, 5, 0, 30, 'costco'],
+  ['Ground beef 85/15', '4 oz raw', 240, 21, 17, 0, 140, 'costco'],
+  ['Hamburger bun', '1 bun', 120, 4, 2, 22, 35, 'publix'],
+  ['White rice', '1 cup cooked', 205, 4, 0.4, 45, 20, 'costco'],
+  ['Pasta', '2 oz dry', 200, 7, 1, 42, 25, 'publix'],
+  ['Bread', '1 slice', 80, 4, 1, 15, 15, 'publix'],
+  ['Bagel', '1 bagel', 270, 10, 1.5, 53, 75, 'publix'],
+  ['Flour tortilla', '1 large', 210, 5, 5, 36, 30, 'publix'],
+  ['Potato', '1 medium', 160, 4, 0, 37, 50, 'publix'],
+  ['Fries (frozen)', '3 oz', 130, 2, 5, 20, 30, 'costco'],
+  ['Milk 2%', '1 cup', 120, 8, 5, 12, 30, 'costco'],
+  ['Peanut butter', '2 tbsp', 190, 7, 16, 7, 20, 'costco'],
+  ['Protein bar', '1 bar', 200, 20, 7, 22, 150, 'costco'],
+  ['Granola bar', '1 bar', 190, 4, 7, 29, 50, 'costco'],
+  ['Broccoli', '1 cup', 30, 2.5, 0.3, 6, 50, 'publix'],
+  ['Side salad', '2 cups greens', 20, 1.5, 0, 4, 75, 'publix'],
+  ['Apple', '1 medium', 95, 0.5, 0.3, 25, 70, 'publix'],
+  ['Green grapes', '1 cup', 105, 1, 0.2, 27, 90, 'publix'],
+  [SCHOOL, '1 tray', 650, 30, 22, 82, 325, 'publix'],
 ]
 
 // Seed once per user, atomically: one batch (= one transaction). The foods insert is a single statement guarded by
-// "no targets yet", so parallel first requests can't double-seed and a failure leaves nothing half-done.
+// "user has no foods yet" (not targets: the goals API may create the targets row first), so parallel first
+// requests can't double-seed and a failure leaves nothing half-done.
 // Seed values are our own constants, inlined because D1 caps bound parameters at 100 per statement.
-const SEED_VALUES = SEED_FOODS.map((f) => `('${f[0]}', '${f[1]}', ${f.slice(2).join(', ')})`).join(',\n')
+const SEED_VALUES = SEED_FOODS.map((f) => `('${f[0]}', '${f[1]}', ${f.slice(2, 7).join(', ')}, '${f[7]}')`).join(',\n')
 food.use('*', async (c, next) => {
   const u = c.get('userId'), db = c.env.DB
-  if (!(await db.prepare('select 1 from nutrition_targets where user_id = ?').bind(u).first())) {
+  if (!(await db.prepare('select 1 from foods where user_id = ?').bind(u).first())) {
     await db.batch([
-      db.prepare(`insert into foods (user_id, name, serving, cal, protein, fat, carbs, price_cents)
-        select ?, v.* from (values ${SEED_VALUES}) v where not exists (select 1 from nutrition_targets where user_id = ?)`).bind(u, u),
+      db.prepare(`insert into foods (user_id, name, serving, cal, protein, fat, carbs, price_cents, store)
+        select ?, v.* from (values ${SEED_VALUES}) v where not exists (select 1 from foods where user_id = ?)`).bind(u, u),
       db.prepare(`insert into food_prices (user_id, food_id, price_cents, date)
-        select user_id, id, price_cents, '2000-01-01' from foods where user_id = ? and not exists (select 1 from nutrition_targets where user_id = ?)`).bind(u, u),
+        select user_id, id, price_cents, '2000-01-01' from foods where user_id = ? and not exists (select 1 from food_prices where user_id = ?)`).bind(u, u),
       db.prepare('insert or ignore into nutrition_targets (user_id, cal, protein, fat, carbs) values (?, ?, ?, ?, ?)').bind(u, ...SEED_TARGETS),
     ])
   }
@@ -162,10 +166,10 @@ food.put('/targets', async (c) => {
 })
 
 // ---- plan items ----
-type Row = { id: number; meal: string; foodId: number; name: string; serving: string; servings: number; paidBy: string; logged: number; cal: number; protein: number; fat: number; carbs: number; priceCents: number }
+type Row = { id: number; meal: string; foodId: number; name: string; serving: string; servings: number; paidBy: string; logged: number; cal: number; protein: number; fat: number; carbs: number; priceCents: number; recipe: string | null }
 // price in effect on the item's date (falls back to the current price)
 const PRICE_AT = `coalesce((select fp.price_cents from food_prices fp where fp.food_id = f.id and fp.date <= p.date order by fp.date desc limit 1), f.price_cents)`
-const ITEM = `select p.id, p.meal, p.food_id as foodId, f.name, f.serving, p.servings, p.paid_by as paidBy, p.logged,
+const ITEM = `select p.id, p.meal, p.food_id as foodId, f.name, f.serving, p.servings, p.paid_by as paidBy, p.logged, p.recipe,
   f.cal, f.protein, f.fat, f.carbs, ${PRICE_AT} as priceCents from plan_items p join foods f on f.id = p.food_id`
 const toItem = (r: Row) => {
   const { priceCents: _, ...rest } = r
@@ -222,8 +226,8 @@ food.post('/copy', async (c) => {
   const count = (d: string) => c.env.DB.prepare('select count(*) as n from plan_items where user_id = ? and date = ?').bind(u, d).first<{ n: number }>().then((r) => r!.n)
   if (!(await count(from))) bad('Nothing to copy from that day.')
   if (await count(to)) bad('That day already has meals.')
-  const r = await c.env.DB.prepare(`insert into plan_items (user_id, date, meal, food_id, servings, paid_by)
-    select user_id, ?, meal, food_id, servings, paid_by from plan_items where user_id = ? and date = ? order by id`).bind(to, u, from).run()
+  const r = await c.env.DB.prepare(`insert into plan_items (user_id, date, meal, food_id, servings, paid_by, recipe)
+    select user_id, ?, meal, food_id, servings, paid_by, recipe from plan_items where user_id = ? and date = ? order by id`).bind(to, u, from).run()
   return c.json({ copied: r.meta.changes }, 201)
 })
 
@@ -244,13 +248,49 @@ food.get('/grocery', async (c) => {
   const u = c.get('userId'), from = date(c.req.query('from'), 'from'), to = date(c.req.query('to'), 'to')
   const days = (Date.parse(to) - Date.parse(from)) / 864e5 + 1
   if (days < 1 || days > 31) bad('Range must be 1-31 days, with to on or after from.')
-  const { results } = await c.env.DB.prepare(`select foodId, name, serving, round(sum(servings), 2) as servings, sum(c) as costCents, sum(case when paid_by = 'me' then c else 0 end) as myCostCents,
+  const { results } = await c.env.DB.prepare(`select foodId, name, serving, store, round(sum(servings), 2) as servings, sum(c) as costCents, sum(case when paid_by = 'me' then c else 0 end) as myCostCents,
       exists (select 1 from grocery_checks g where g.user_id = ?1 and g.list_from = ?2 and g.food_id = foodId) as checked from (
-      select f.id as foodId, f.name, f.serving, p.servings, p.paid_by, cast(round(${PRICE_AT} * p.servings) as integer) as c
+      select f.id as foodId, f.name, f.serving, f.store, p.servings, p.paid_by, cast(round(${PRICE_AT} * p.servings) as integer) as c
       from plan_items p join foods f on f.id = p.food_id where p.user_id = ?1 and p.date between ?2 and ?3)
-    group by foodId order by name collate nocase`).bind(u, from, to).all<{ costCents: number; myCostCents: number; checked: number }>()
+    group by foodId order by name collate nocase`).bind(u, from, to).all<{ name: string; costCents: number; myCostCents: number; checked: number }>()
   const sum = (k: 'costCents' | 'myCostCents') => results.reduce((a, r) => a + r[k], 0)
-  return c.json({ from, to, items: results.map((r) => ({ ...r, checked: !!r.checked })), totals: { costCents: sum('costCents'), myCostCents: sum('myCostCents') } })
+  // the school lunch is bought at school: it counts toward cost but isn't on the shopping list
+  return c.json({ from, to, items: results.filter((r) => r.name !== SCHOOL).map((r) => ({ ...r, checked: !!r.checked })), totals: { costCents: sum('costCents'), myCostCents: sum('myCostCents') } })
+})
+
+// ---- recipes + auto plan ----
+const userFoods = async (db: D1Database, u: string) =>
+  (await db.prepare('select id, name, cal, protein, fat, carbs from foods where user_id = ? and archived = 0').bind(u).all<{ id: number; name: string; cal: number; protein: number; fat: number; carbs: number }>()).results
+
+food.get('/recipes', async (c) => {
+  const foods = await userFoods(c.env.DB, c.get('userId')), by = new Map(foods.map((f) => [f.name, f]))
+  return c.json(available(new Set(by.keys())).map((rc) => {
+    const s = { cal: 0, protein: 0, fat: 0, carbs: 0 }
+    for (const x of rc.components) for (const k of Object.keys(s) as (keyof typeof s)[]) s[k] += by.get(x.food)![k] * x.servings
+    return { ...rc, cal: Math.round(s.cal), protein: r1(s.protein), fat: r1(s.fat), carbs: r1(s.carbs) }
+  }))
+})
+
+food.post('/plan-week', async (c) => {
+  const u = c.get('userId'), b = await json(c), ws = date(b.weekStart, 'weekStart')
+  if (new Date(ws + 'T00:00:00Z').getUTCDay() !== 1) bad('weekStart must be a Monday.')
+  const we = new Date(Date.parse(ws) + 6 * 864e5).toISOString().slice(0, 10)
+  if (typeof b.replace !== 'boolean') bad('replace must be true or false.')
+  const [foods, t, n] = await Promise.all([
+    userFoods(c.env.DB, u),
+    c.env.DB.prepare('select cal, protein from nutrition_targets where user_id = ?').bind(u).first<{ cal: number; protein: number }>(),
+    c.env.DB.prepare('select count(*) as n from plan_items where user_id = ? and date between ? and ?').bind(u, ws, we).first<{ n: number }>(),
+  ])
+  if (n!.n && !b.replace) return c.json({ error: 'This week already has meals.' }, 409)
+  const { items } = planWeek({ weekStart: ws, foods, targets: t!, recipes: available(new Set(foods.map((f) => f.name))) })
+  if (!items.length) bad('Add some foods first.')
+  // values are our own ids/numbers/constants (D1 caps bound params at 100 per statement)
+  const values = items.map((i) => `('${i.date}', '${i.meal}', ${i.foodId}, ${i.servings}, '${i.paidBy}', ${i.recipe ? `'${i.recipe}'` : 'null'})`).join(', ')
+  await c.env.DB.batch([
+    c.env.DB.prepare('delete from plan_items where user_id = ? and date between ? and ?').bind(u, ws, we),
+    c.env.DB.prepare(`insert into plan_items (user_id, date, meal, food_id, servings, paid_by, recipe) select ?, v.* from (values ${values}) v`).bind(u),
+  ])
+  return c.json({ days: 7, items: items.length }, 201)
 })
 
 food.put('/grocery/check', async (c) => {

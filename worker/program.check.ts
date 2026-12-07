@@ -1,6 +1,6 @@
 // Run: node worker/program.check.ts
 import assert from 'node:assert/strict'
-import { EXERCISES, e1rm, nextTargetKg, type Session } from './program.ts'
+import { EXERCISES, e1rm, nextTargetKg, swapped, type Session } from './program.ts'
 
 const LB = 2.20462
 const kg = (lb: number) => lb / LB
@@ -38,6 +38,13 @@ assert.equal(nextTargetKg([win(90), miss(100), miss(100), miss(100)], ex('bench'
 
 // round-trip sanity
 assert.equal(lb(nextTargetKg([win(kg(125))], ex('bench'), 'lb')), 130)
+
+// swap: new key, inherits sets/reps/kind (so lower-body increment too)
+const sw = swapped(ex('squat'), 'front-squat', 'Front Squat')
+assert.equal(sw.key, 'x:front-squat')
+assert.equal(sw.slot, 'squat')
+assert.equal(sw.sets, 3)
+assert.equal(nextTargetKg([win(60)], sw, 'kg'), 65)
 
 // e1rm
 assert.equal(e1rm(100, 1), 100)

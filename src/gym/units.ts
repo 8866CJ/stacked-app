@@ -1,7 +1,18 @@
 export type Unit = 'lb' | 'kg'
 export type SetRow = { id: number; exercise: string; name: string; setNo: number; weightKg: number; reps: number }
 export type Workout = { id: number; template: 'A' | 'B'; date: string; finished: boolean; sets: SetRow[] }
-export type PlanExercise = { key: string; name: string; sets: number; reps: number; restSec: number; targetKg: number | null }
+export type HowTo = { images: string[]; instructions: string[]; tips: string[]; muscles: string[] }
+export type PlanExercise = {
+  key: string
+  slot: string
+  exerciseId: string
+  name: string
+  sets: number
+  reps: number
+  restSec: number
+  targetKg: number | null
+  howTo: HowTo | null
+}
 export type NewPr = { kind: 'weight' | 'e1rm'; reps: number | null; valueKg: number }
 export type PrRow = {
   exercise: string
