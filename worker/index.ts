@@ -1,6 +1,8 @@
 import { Hono } from 'hono'
 import { createAuth, hasUser } from './auth.ts'
+import gym from './gym.ts'
 import money from './money.ts'
+import prefs from './prefs.ts'
 
 const app = new Hono<{ Bindings: Env }>().basePath('/api')
 
@@ -8,5 +10,7 @@ app.on(['GET', 'POST'], '/auth/*', (c) => createAuth(c.env).handler(c.req.raw))
 
 app.get('/setup', async (c) => c.json({ signupOpen: !(await hasUser(c.env.DB)) }))
 app.route('/money', money)
+app.route('/gym', gym)
+app.route('/prefs', prefs)
 
 export default app

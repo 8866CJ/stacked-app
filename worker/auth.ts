@@ -1,3 +1,4 @@
+import type { MiddlewareHandler } from 'hono'
 import { betterAuth } from 'better-auth'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
 
@@ -19,3 +20,10 @@ export const createAuth = (env: Env) =>
       }),
     },
   })
+
+export const requireUser: MiddlewareHandler<{ Bindings: Env; Variables: { userId: string } }> = async (c, next) => {
+  const session = await createAuth(c.env).api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Not signed in.' }, 401)
+  c.set('userId', session.user.id)
+  await next()
+}

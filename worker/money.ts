@@ -1,15 +1,10 @@
 import { Hono } from 'hono'
-import { createAuth } from './auth.ts'
+import { requireUser } from './auth.ts'
 import { addDays, available, carryInto, weekStart, type BudgetSettings } from './budget.ts'
 
 const money = new Hono<{ Bindings: Env; Variables: { userId: string } }>()
 
-money.use('*', async (c, next) => {
-  const session = await createAuth(c.env).api.getSession({ headers: c.req.raw.headers })
-  if (!session) return c.json({ error: 'Not signed in.' }, 401)
-  c.set('userId', session.user.id)
-  await next()
-})
+money.use('*', requireUser)
 
 const DEFAULT_CATEGORIES = ['Food', 'Gas/Transport', 'Fun', 'Gym/Supplements', 'School', 'Clothes', 'Savings', 'Other']
 

@@ -4,6 +4,7 @@ import { authClient } from '@/lib/auth'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import Login from './Login'
+import GymTab from './gym/GymTab'
 import MoneyTab from './money/MoneyTab'
 
 const tabs: { id: string; label: string; icon: LucideIcon; blurb: string }[] = [
@@ -32,6 +33,8 @@ export default function App() {
       <main className="flex-1 px-5 pb-28">
         {tab.id === 'money' ? (
           <MoneyTab />
+        ) : tab.id === 'gym' ? (
+          <GymTab />
         ) : (
           <>
             <p className="text-muted-foreground">{tab.blurb}</p>
