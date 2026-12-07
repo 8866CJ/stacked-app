@@ -1,9 +1,9 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { api, money } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import DeleteButton from '@/money/DeleteButton'
-import { num, r, type Food, type Targets } from './types'
+import { fmtDay, num, r, type Food, type Targets } from './types'
 
 const FIELDS = [
   ['name', 'Name'],
@@ -32,7 +32,7 @@ function FoodForm({ initial, submitLabel, onSave, onCancel }: {
     if (!d.name.trim() || !d.serving.trim()) return setError('Name and serving are required.')
     if ([cal, protein, fat, carbs, price].some((n) => n === null)) return setError('Numbers must be 0 or more.')
     try {
-      await onSave({ name: d.name.trim(), serving: d.serving.trim(), cal, protein, fat, carbs, priceCents: Math.round(price! * 100) })
+      await onSave({ name: d.name.trim(), serving: d.serving.trim(), cal, protein, fat, carbs, priceCents: Math.round(price! * 100), date: new Date().toLocaleDateString('en-CA') })
       setError('')
       if (!onCancel) setD(blank)
     } catch (err) {
@@ -59,6 +59,29 @@ function FoodForm({ initial, submitLabel, onSave, onCancel }: {
         {onCancel && <Button type="button" variant="outline" className="h-11" onClick={onCancel}>Cancel</Button>}
       </div>
     </form>
+  )
+}
+
+function Price({ f }: { f: Food }) {
+  const [hist, setHist] = useState<{ date: string; priceCents: number }[] | null>(null)
+  const [show, setShow] = useState(false)
+  useEffect(() => {
+    if (show) api<{ date: string; priceCents: number }[]>(`/api/food/foods/${f.id}/prices`).then(setHist).catch(() => setHist([]))
+  }, [show, f.id, f.priceCents])
+  const prev = f.prevPriceCents
+  const pct = prev ? Math.round(((f.priceCents - prev) / prev) * 100) : 0
+  return (
+    <div>
+      <button type="button" aria-expanded={show} onClick={() => setShow(!show)} className="min-h-6 text-left text-xs text-muted-foreground">
+        {money(f.priceCents)}
+        {prev != null && f.priceChangedOn && ` · was ${money(prev)} → ${money(f.priceCents)} (${pct > 0 ? '+' : ''}${pct}%) on ${fmtDay(f.priceChangedOn)}`}
+      </button>
+      {show && hist && (
+        <ul className="text-xs text-muted-foreground">
+          {hist.map((h) => <li key={h.date}>{h.date === '2000-01-01' ? 'Starting estimate' : fmtDay(h.date)}: {money(h.priceCents)}</li>)}
+        </ul>
+      )}
+    </div>
   )
 }
 
@@ -115,7 +138,8 @@ export default function FoodLibrary({ foods, targets, onChange }: { foods: Food[
             <div key={f.id} className="flex items-center gap-2 border-t pt-2">
               <div className="min-w-0 flex-1">
                 <p className="truncate">{f.name} <span className="text-muted-foreground">· {f.serving}</span></p>
-                <p className="text-xs text-muted-foreground">{r(f.protein)} g P · {r(f.cal)} cal · {money(f.priceCents)}</p>
+                <p className="text-xs text-muted-foreground">{r(f.protein)} g P · {r(f.cal)} cal</p>
+                <Price f={f} />
               </div>
               <Button variant="outline" className="h-11" onClick={() => setEditing(f.id)}>Edit</Button>
               <DeleteButton label={`Delete ${f.name}`} onDelete={async () => { await api(`/api/food/foods/${f.id}`, { method: 'DELETE' }).catch(() => {}); await onChange() }} />

@@ -40,6 +40,8 @@ food.use('*', async (c, next) => {
     await db.batch([
       db.prepare(`insert into foods (user_id, name, serving, cal, protein, fat, carbs, price_cents)
         select ?, v.* from (values ${SEED_VALUES}) v where not exists (select 1 from nutrition_targets where user_id = ?)`).bind(u, u),
+      db.prepare(`insert into food_prices (user_id, food_id, price_cents, date)
+        select user_id, id, price_cents, '2000-01-01' from foods where user_id = ? and not exists (select 1 from nutrition_targets where user_id = ?)`).bind(u, u),
       db.prepare('insert or ignore into nutrition_targets (user_id, cal, protein, fat, carbs) values (?, ?, ?, ?, ?)').bind(u, ...SEED_TARGETS),
     ])
   }
@@ -70,6 +72,7 @@ const json = async (c: { req: { json: () => Promise<unknown> } }) => {
   return b && typeof b === 'object' ? (b as Record<string, unknown>) : bad('Send a JSON object.')
 }
 const id = (v: string) => (/^\d+$/.test(v) ? Number(v) : -1)
+const today = () => new Date().toISOString().slice(0, 10)
 const r1 = (n: number) => Math.round(n * 10) / 10
 
 // ---- pure math ----
@@ -96,25 +99,50 @@ const foodField = (k: string, v: unknown) =>
   k === 'name' ? text(v, 60, 'Name') : k === 'serving' ? text(v, 40, 'Serving') : k === 'priceCents' ? num(v, 0, 100000, 'Price', true) : num(v, 0, 5000, k)
 
 food.get('/foods', async (c) => {
-  const { results } = await c.env.DB.prepare(`select ${FOOD} from foods where user_id = ? and archived = 0 order by name collate nocase`).bind(c.get('userId')).all()
+  // r = this user's prices ranked newest first; rank 2 = the price before the current one
+  const { results } = await c.env.DB.prepare(`with r as (select food_id, price_cents, date, row_number() over (partition by food_id order by date desc) as rn from food_prices where user_id = ?1)
+    select f.id, f.name, f.serving, f.cal, f.protein, f.fat, f.carbs, f.price_cents as priceCents, r2.price_cents as prevPriceCents, r1.date as priceChangedOn
+    from foods f left join r r2 on r2.food_id = f.id and r2.rn = 2 left join r r1 on r1.food_id = f.id and r1.rn = 1 and r2.food_id is not null
+    where f.user_id = ?1 and f.archived = 0 order by f.name collate nocase`).bind(c.get('userId')).all()
   return c.json(results)
 })
 
 food.post('/foods', async (c) => {
   const b = await json(c)
   const v = Object.keys(FIELDS).map((k) => foodField(k, b[k]))
-  const row = await c.env.DB.prepare(`insert into foods (user_id, name, serving, cal, protein, fat, carbs, price_cents) values (?, ?, ?, ?, ?, ?, ?, ?) returning ${FOOD}`)
-    .bind(c.get('userId'), ...v).first()
-  return c.json(row, 201)
+  const u = c.get('userId')
+  const [ins] = await c.env.DB.batch([
+    c.env.DB.prepare(`insert into foods (user_id, name, serving, cal, protein, fat, carbs, price_cents) values (?, ?, ?, ?, ?, ?, ?, ?) returning ${FOOD}`).bind(u, ...v),
+    c.env.DB.prepare("insert into food_prices (user_id, food_id, price_cents, date) values (?, last_insert_rowid(), ?, '2000-01-01')").bind(u, v[6]),
+  ])
+  return c.json(ins.results[0], 201)
 })
 
 food.patch('/foods/:id', async (c) => {
   const b = await json(c)
   const keys = Object.keys(FIELDS).filter((k) => b[k] !== undefined)
   if (!keys.length) bad('Nothing to change.')
-  const row = await c.env.DB.prepare(`update foods set ${keys.map((k) => FIELDS[k] + ' = ?').join(', ')} where id = ? and user_id = ? and archived = 0 returning ${FOOD}`)
-    .bind(...keys.map((k) => foodField(k, b[k])), id(c.req.param('id')), c.get('userId')).first()
-  return row ? c.json(row) : c.json({ error: 'Food not found.' }, 404)
+  const vals = keys.map((k) => foodField(k, b[k])), d = b.date === undefined ? today() : date(b.date)
+  const u = c.get('userId'), fid = id(c.req.param('id'))
+  const cur = await c.env.DB.prepare('select price_cents as p from foods where id = ? and user_id = ? and archived = 0').bind(fid, u).first<{ p: number }>()
+  if (!cur) return c.json({ error: 'Food not found.' }, 404)
+  const np = b.priceCents as number | undefined
+  const [upd] = await c.env.DB.batch([
+    c.env.DB.prepare(`update foods set ${keys.map((k) => FIELDS[k] + ' = ?').join(', ')} where id = ? and user_id = ? returning ${FOOD}`).bind(...vals, fid, u),
+    ...(np !== undefined && np !== cur.p
+      ? [c.env.DB.prepare('insert into food_prices (user_id, food_id, price_cents, date) values (?, ?, ?, ?) on conflict (food_id, date) do update set price_cents = excluded.price_cents').bind(u, fid, np, d)]
+      : []),
+  ])
+  return c.json(upd.results[0])
+})
+
+food.get('/foods/:id/prices', async (c) => {
+  const u = c.get('userId'), fid = id(c.req.param('id'))
+  const [f, rows] = await c.env.DB.batch([
+    c.env.DB.prepare('select 1 from foods where id = ? and user_id = ?').bind(fid, u),
+    c.env.DB.prepare('select date, price_cents as priceCents from food_prices where food_id = ? and user_id = ? order by date desc').bind(fid, u),
+  ])
+  return f.results.length ? c.json(rows.results) : c.json({ error: 'Food not found.' }, 404)
 })
 
 food.delete('/foods/:id', async (c) => {
@@ -135,8 +163,10 @@ food.put('/targets', async (c) => {
 
 // ---- plan items ----
 type Row = { id: number; meal: string; foodId: number; name: string; serving: string; servings: number; paidBy: string; logged: number; cal: number; protein: number; fat: number; carbs: number; priceCents: number }
+// price in effect on the item's date (falls back to the current price)
+const PRICE_AT = `coalesce((select fp.price_cents from food_prices fp where fp.food_id = f.id and fp.date <= p.date order by fp.date desc limit 1), f.price_cents)`
 const ITEM = `select p.id, p.meal, p.food_id as foodId, f.name, f.serving, p.servings, p.paid_by as paidBy, p.logged,
-  f.cal, f.protein, f.fat, f.carbs, f.price_cents as priceCents from plan_items p join foods f on f.id = p.food_id`
+  f.cal, f.protein, f.fat, f.carbs, ${PRICE_AT} as priceCents from plan_items p join foods f on f.id = p.food_id`
 const toItem = (r: Row) => {
   const { priceCents: _, ...rest } = r
   return { ...rest, logged: !!r.logged, ...scale(r, r.servings) }
@@ -199,7 +229,7 @@ food.post('/copy', async (c) => {
 
 food.post('/log-to-money', async (c) => {
   const u = c.get('userId'), d = date((await json(c)).date)
-  const n = (await c.env.DB.prepare(`select coalesce(sum(cast(round(f.price_cents * p.servings) as integer)), 0) as n from plan_items p join foods f on f.id = p.food_id
+  const n = (await c.env.DB.prepare(`select coalesce(sum(cast(round(${PRICE_AT} * p.servings) as integer)), 0) as n from plan_items p join foods f on f.id = p.food_id
     where p.user_id = ? and p.date = ? and p.paid_by = 'me' and p.logged = 0`).bind(u, d).first<{ n: number }>())!.n
   if (!n) bad('Nothing to log for that day.')
   await c.env.DB.batch([
@@ -208,6 +238,18 @@ food.post('/log-to-money', async (c) => {
     c.env.DB.prepare("update plan_items set logged = 1 where user_id = ? and date = ? and paid_by = 'me' and logged = 0").bind(u, d),
   ])
   return c.json({ amountCents: n })
+})
+
+food.get('/grocery', async (c) => {
+  const u = c.get('userId'), from = date(c.req.query('from'), 'from'), to = date(c.req.query('to'), 'to')
+  const days = (Date.parse(to) - Date.parse(from)) / 864e5 + 1
+  if (days < 1 || days > 31) bad('Range must be 1-31 days, with to on or after from.')
+  const { results } = await c.env.DB.prepare(`select foodId, name, serving, round(sum(servings), 2) as servings, sum(c) as costCents, sum(case when paid_by = 'me' then c else 0 end) as myCostCents from (
+      select f.id as foodId, f.name, f.serving, p.servings, p.paid_by, cast(round(${PRICE_AT} * p.servings) as integer) as c
+      from plan_items p join foods f on f.id = p.food_id where p.user_id = ? and p.date between ? and ?)
+    group by foodId order by name collate nocase`).bind(u, from, to).all<{ costCents: number; myCostCents: number }>()
+  const sum = (k: 'costCents' | 'myCostCents') => results.reduce((a, r) => a + r[k], 0)
+  return c.json({ from, to, items: results, totals: { costCents: sum('costCents'), myCostCents: sum('myCostCents') } })
 })
 
 export default food

@@ -1,4 +1,4 @@
-export type Food = { id: number; name: string; serving: string; cal: number; protein: number; fat: number; carbs: number; priceCents: number }
+export type Food = { id: number; name: string; serving: string; cal: number; protein: number; fat: number; carbs: number; priceCents: number; prevPriceCents?: number | null; priceChangedOn?: string | null }
 export type Meal = 'breakfast' | 'lunch' | 'snack' | 'dinner' | 'late'
 export type Item = {
   id: number
@@ -32,3 +32,5 @@ export function num(s: string): number | null {
   const n = Number(s.trim().replace(/^\$/, ''))
   return s.trim() !== '' && Number.isFinite(n) && n >= 0 ? n : null
 }
+
+export const fmtDay = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })

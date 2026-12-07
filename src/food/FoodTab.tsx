@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
 import FoodLibrary from './FoodLibrary'
+import Groceries from './Groceries'
 import MealCard from './MealCard'
 import { r, type Day, type Food, type Meal } from './types'
 
@@ -29,6 +30,7 @@ export default function FoodTab() {
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const [open, setOpen] = useState(false)
+  const [view, setView] = useState<'plan' | 'groceries'>('plan')
 
   const refresh = useCallback(async () => {
     try {
@@ -85,6 +87,20 @@ export default function FoodTab() {
 
   return (
     <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+        {([['plan', 'Plan'], ['groceries', 'Groceries']] as const).map(([v, l]) => (
+          <button
+            key={v}
+            type="button"
+            aria-pressed={view === v}
+            onClick={() => setView(v)}
+            className={cn('h-11 rounded-md text-sm font-medium', view === v ? 'bg-background text-foreground shadow' : 'text-muted-foreground')}
+          >
+            {l}
+          </button>
+        ))}
+      </div>
+      {view === 'groceries' ? <Groceries /> : <>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
       <div className="flex items-center gap-1">
@@ -132,6 +148,7 @@ export default function FoodTab() {
         </button>
         {open && <FoodLibrary foods={foods} targets={t} onChange={refresh} />}
       </Card>
+      </>}
     </div>
   )
 }
