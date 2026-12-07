@@ -1,0 +1,134 @@
+import { useState, type FormEvent } from 'react'
+import { api, money } from '@/lib/api'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import DeleteButton from '@/money/DeleteButton'
+import { num, r, type Food, type Targets } from './types'
+
+const FIELDS = [
+  ['name', 'Name'],
+  ['serving', 'Serving (e.g. 1 cup)'],
+  ['cal', 'Calories'],
+  ['protein', 'Protein (g)'],
+  ['fat', 'Fat (g)'],
+  ['carbs', 'Carbs (g)'],
+  ['price', 'Price per serving ($)'],
+] as const
+type Draft = Record<(typeof FIELDS)[number][0], string>
+const blank: Draft = { name: '', serving: '', cal: '', protein: '', fat: '', carbs: '', price: '' }
+
+function FoodForm({ initial, submitLabel, onSave, onCancel }: {
+  initial: Draft
+  submitLabel: string
+  onSave: (body: object) => Promise<void>
+  onCancel?: () => void
+}) {
+  const [d, setD] = useState(initial)
+  const [error, setError] = useState('')
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    const [cal, protein, fat, carbs, price] = [d.cal, d.protein, d.fat, d.carbs, d.price].map(num)
+    if (!d.name.trim() || !d.serving.trim()) return setError('Name and serving are required.')
+    if ([cal, protein, fat, carbs, price].some((n) => n === null)) return setError('Numbers must be 0 or more.')
+    try {
+      await onSave({ name: d.name.trim(), serving: d.serving.trim(), cal, protein, fat, carbs, priceCents: Math.round(price! * 100) })
+      setError('')
+      if (!onCancel) setD(blank)
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="grid gap-2">
+      {FIELDS.map(([k, label]) => (
+        <Input
+          key={k}
+          className="h-11"
+          aria-label={label}
+          placeholder={label}
+          inputMode={k === 'name' || k === 'serving' ? undefined : 'decimal'}
+          value={d[k]}
+          onChange={(e) => setD({ ...d, [k]: e.target.value })}
+        />
+      ))}
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <div className="flex gap-2">
+        <Button type="submit" className="h-11 flex-1">{submitLabel}</Button>
+        {onCancel && <Button type="button" variant="outline" className="h-11" onClick={onCancel}>Cancel</Button>}
+      </div>
+    </form>
+  )
+}
+
+export default function FoodLibrary({ foods, targets, onChange }: { foods: Food[]; targets: Targets; onChange: () => Promise<void> }) {
+  const [t, setT] = useState({ cal: String(targets.cal), protein: String(targets.protein), fat: String(targets.fat), carbs: String(targets.carbs) })
+  const [msg, setMsg] = useState('')
+  const [editing, setEditing] = useState<number | null>(null)
+
+  async function saveTargets(e: FormEvent) {
+    e.preventDefault()
+    const [cal, protein, fat, carbs] = [t.cal, t.protein, t.fat, t.carbs].map(num)
+    if ([cal, protein, fat, carbs].some((n) => n === null)) return setMsg('Numbers must be 0 or more.')
+    try {
+      await api('/api/food/targets', { method: 'PUT', body: { cal, protein, fat, carbs } })
+      await onChange()
+      setMsg('Saved.')
+    } catch (err) {
+      setMsg((err as Error).message)
+    }
+  }
+
+  const save = (id: number | null) => async (body: object) => {
+    await api(id === null ? '/api/food/foods' : `/api/food/foods/${id}`, { method: id === null ? 'POST' : 'PATCH', body })
+    setEditing(null)
+    await onChange()
+  }
+
+  return (
+    <div className="mt-2 grid gap-5">
+      <form onSubmit={saveTargets} className="grid gap-2">
+        <h3 className="font-medium">Daily targets</h3>
+        <div className="grid grid-cols-2 gap-2">
+          {([['cal', 'Calories'], ['protein', 'Protein (g)'], ['carbs', 'Carbs (g)'], ['fat', 'Fat (g)']] as const).map(([k, label]) => (
+            <Input key={k} className="h-11" inputMode="decimal" aria-label={label} placeholder={label} value={t[k]} onChange={(e) => setT({ ...t, [k]: e.target.value })} />
+          ))}
+        </div>
+        {msg && <p role="status" className="text-sm text-muted-foreground">{msg}</p>}
+        <Button type="submit" className="h-11">Save targets</Button>
+      </form>
+
+      <div className="grid gap-2">
+        <h3 className="font-medium">Foods</h3>
+        {foods.length === 0 && <p className="text-sm text-muted-foreground">No foods yet. Add one below.</p>}
+        {foods.map((f) =>
+          editing === f.id ? (
+            <FoodForm
+              key={f.id}
+              initial={{ name: f.name, serving: f.serving, cal: String(f.cal), protein: String(f.protein), fat: String(f.fat), carbs: String(f.carbs), price: (f.priceCents / 100).toFixed(2) }}
+              submitLabel="Save"
+              onSave={save(f.id)}
+              onCancel={() => setEditing(null)}
+            />
+          ) : (
+            <div key={f.id} className="flex items-center gap-2 border-t pt-2">
+              <div className="min-w-0 flex-1">
+                <p className="truncate">{f.name} <span className="text-muted-foreground">· {f.serving}</span></p>
+                <p className="text-xs text-muted-foreground">{r(f.protein)} g P · {r(f.cal)} cal · {money(f.priceCents)}</p>
+              </div>
+              <Button variant="outline" className="h-11" onClick={() => setEditing(f.id)}>Edit</Button>
+              <DeleteButton label={`Delete ${f.name}`} onDelete={async () => { await api(`/api/food/foods/${f.id}`, { method: 'DELETE' }).catch(() => {}); await onChange() }} />
+            </div>
+          ),
+        )}
+      </div>
+
+      <div className="grid gap-2">
+        <h3 className="font-medium">Add food</h3>
+        <FoodForm initial={blank} submitLabel="Add food" onSave={save(null)} />
+        <p className="text-xs text-muted-foreground">Prices are estimates — update them when you shop.</p>
+      </div>
+    </div>
+  )
+}

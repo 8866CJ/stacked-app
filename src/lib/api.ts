@@ -1,9 +1,13 @@
+import { authClient } from '@/lib/auth'
+
 export async function api<T>(path: string, init: Omit<RequestInit, 'body'> & { body?: unknown } = {}): Promise<T> {
   const res = await fetch(path, {
     ...init,
     headers: init.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
   })
+  // Session expired: clear it so the app falls back to the login screen.
+  if (res.status === 401) await authClient.signOut()
   if (!res.ok) {
     const data = (await res.json().catch(() => null)) as { error?: string } | null
     throw new Error(data?.error ?? `Request failed (${res.status})`)

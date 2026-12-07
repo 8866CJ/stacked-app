@@ -4,6 +4,7 @@ import { authClient } from '@/lib/auth'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import Login from './Login'
+import FoodTab from './food/FoodTab'
 import GymTab from './gym/GymTab'
 import MoneyTab from './money/MoneyTab'
 import ProgressTab from './progress/ProgressTab'
@@ -34,6 +35,8 @@ export default function App() {
       <main className="flex-1 px-5 pb-28">
         {tab.id === 'money' ? (
           <MoneyTab />
+        ) : tab.id === 'food' ? (
+          <FoodTab />
         ) : tab.id === 'gym' ? (
           <GymTab />
         ) : tab.id === 'progress' ? (
