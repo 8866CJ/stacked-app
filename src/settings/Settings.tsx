@@ -9,10 +9,10 @@ import { widgetScript } from './widget'
 const URL_BASE = `${location.origin}/api/quick`
 // [button name, path, method, steps between "make a shortcut" and "show the answer"]
 const SHORTCUTS = [
-  ['Ate it', '/ate', 'POST', null],
-  ["What's next", '/next', 'GET', null],
-  ['Log weight', '/weight', 'POST', 'weight'],
-  ['Log spending', '/spend', 'POST', 'amount'],
+  ['Post URL and Return to Home Screen', '/ate', 'POST', null],
+  ['Get Next Item and Return Home', '/next', 'GET', null],
+  ['Log Weight and Return Home', '/weight', 'POST', 'weight'],
+  ['Log Spend and Return Home', '/spend', 'POST', 'amount'],
 ] as const
 
 const WIDGETS = [
@@ -32,8 +32,10 @@ const prompt = (name: string, path: string, method: string, field: string | null
     `${field ? 'Then use' : 'Use'} Get Contents of URL with the address ${URL_BASE + path} and the method ${method}.`,
     'Add one header named Authorization with the value PASTE_KEY.',
     field && `Set the request body to JSON with one number field named ${field}, using the number I entered.`,
-    'Finally, show a notification with the text that the web address returned. Do not add any other actions.',
+    'Show a notification with the text that the web address returned. Finally, go to the Home Screen. Do not add any other actions.',
   ].filter(Boolean).join(' ')
+
+const TITLES = { '/ate': 'Ate it', '/next': "What's next", '/weight': 'Log weight', '/spend': 'Log spending' }
 
 function Copy({ text, label }: { text: string; label: string }) {
   const [msg, setMsg] = useState(label)
@@ -93,7 +95,7 @@ function Phone() {
         <p className="text-sm text-muted-foreground">Your iPhone can build these from a prompt on iOS 27 with an iPhone 15 Pro or newer. Otherwise, make them by hand. Keep your key out of the prompt.</p>
       </div>
       {SHORTCUTS.map(([name, path, method, field]) => (
-        <More key={path} title={name}>
+        <More key={path} title={TITLES[path]}>
           <ol className="grid list-decimal gap-2 pl-5 text-sm">
             <li>Copy the prompt. In Shortcuts, tap +, then paste it into the box that asks you to describe a shortcut.</li>
             <li>Open the new shortcut and replace <b>PASTE_KEY</b> with your key, including the word Bearer.</li>
@@ -111,6 +113,7 @@ function Phone() {
             <li>{method === 'GET' && 'Tap the arrow on it. '}Under Headers add <b>Authorization</b>, and paste your key as its value.</li>
             {field && <li>Under Request Body pick JSON. Add a Number field named <b>{field}</b> and choose Provided Input as its value.</li>}
             <li>Add "Show Notification" and choose Contents of URL as the text.</li>
+            <li>Add "Go to Home Screen".</li>
             <li>Press and hold your home screen, add the Shortcuts widget, and pick this shortcut.</li>
           </ol>
           <Copy text={URL_BASE + path} label="Copy address" />
@@ -135,7 +138,7 @@ function Phone() {
             <Fragment key={name}><dt className="font-medium">{name}</dt><dd className="text-muted-foreground">{what}</dd></Fragment>
           ))}
         </dl>
-        <p className="text-sm text-muted-foreground">The other buttons run your shortcuts, so keep the names Log spending and Log weight. iPhone decides when widgets refresh, so they can be a bit behind.</p>
+        <p className="text-sm text-muted-foreground">The other buttons run your shortcuts, so keep the names Log Spend and Return Home, and Log Weight and Return Home. iPhone decides when widgets refresh, so they can be a bit behind.</p>
       </More>
     </div>
   )

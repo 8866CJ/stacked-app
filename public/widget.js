@@ -8,6 +8,8 @@ const C = { bg: day('#ffffff', '#171717'), text: day('#171717', '#f5f5f5'), quie
 const WORKOUT = { active: 'In progress', done: 'Done today', rest: 'Rest day', 'week-done': 'Done this week', due: 'Workout today' }
 const num = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, ',')
 const dollars = (c) => (c === null ? 'Set a budget' : '$' + (Math.abs(c) / 100).toFixed(2))
+// Must match the names in CJ's Shortcuts app exactly (Settings.tsx suggests the same ones).
+const SHORTCUT = { ate: 'Post URL and Return to Home Screen', spend: 'Log Spend and Return Home', weight: 'Log Weight and Return Home' }
 const runs = (name) => 'shortcuts://run-shortcut?name=' + encodeURIComponent(name)
 
 function label(parent, s, size, { color = C.text, bold = false, lines = 1 } = {}) {
@@ -50,7 +52,7 @@ function button(parent, text, url, main) {
 // setAction keeps our own look. Older versions open the Shortcut instead.
 const canTap = (w) => typeof w.addButton === 'function'
 function ateButton(w, row) {
-  if (!canTap(w)) return void button(row, 'Ate it', runs('Ate it'), true)
+  if (!canTap(w)) return void button(row, 'Ate it', runs(SHORTCUT.ate), true)
   if (typeof row.setAction !== 'function') return void row.addButton('Ate it', { id: 'ate' })
   button(row, 'Ate it', null, true).setAction('Ate it', { id: 'ate' })
 }
@@ -102,8 +104,8 @@ const VIEWS = {
     const row = w.addStack()
     row.spacing = 8
     if (m) ateButton(w, row)
-    button(row, 'Spent', runs('Log spending'))
-    button(row, 'Weight', runs('Log weight'))
+    button(row, 'Spent', runs(SHORTCUT.spend))
+    button(row, 'Weight', runs(SHORTCUT.weight))
     row.addSpacer()
   },
   meals(w, d) {
@@ -145,7 +147,7 @@ const VIEWS = {
       } else {
         w.addSpacer(2)
         label(w, 'Tap when eaten', 12, { color: C.accent, bold: true })
-        w.url = runs('Ate it')
+        w.url = runs(SHORTCUT.ate)
       }
     }
   },
@@ -173,7 +175,7 @@ const VIEWS = {
     label(w, dollars(c), c === null ? 18 : 28, { bold: true })
     w.addSpacer()
     label(w, 'Tap to log spending', 12, { color: C.accent, bold: true, lines: 2 })
-    w.url = runs('Log spending')
+    w.url = runs(SHORTCUT.spend)
   },
   protein(w, d) {
     const row = w.addStack()
