@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { X } from 'lucide-react'
 import { api } from '@/lib/api'
 import { authClient } from '@/lib/auth'
 import { Button } from '@/components/ui/button'
-import { Burst } from '@/components/ui/kit'
+import { Burst, useLinger } from '@/components/ui/kit'
+import { cn } from '@/lib/utils'
 import AchievementsPage from './AchievementsPage'
 import Medal from './Medal'
 import { iconFor } from './icons'
@@ -96,10 +97,12 @@ function Popups() {
     else setDrag(null)
   }
 
+  const { item, leaving } = useLinger(busy ? null : toast)
+
   return (
-    <div role="status" className="pointer-events-none fixed inset-x-0 top-[max(0.5rem,env(safe-area-inset-top))] z-50 mx-auto max-w-lg px-3">
-      {toast && !busy && (
-        <div key={toast.keys[0]} className="enter">
+    <div role="status" className="pointer-events-none fixed inset-x-0 top-[max(0.5rem,env(safe-area-inset-top))] z-50 mx-auto max-w-lg px-3" style={{ '--from': '-6rem' } as CSSProperties}>
+      {item && (
+        <div key={item.keys[0]} className={leaving ? 'toast-out' : 'toast-in'}>
           <div
             onFocus={(e) => setFocused(e.target.matches(':focus-visible'))}
             onBlur={() => setFocused(false)}
@@ -107,8 +110,8 @@ function Popups() {
             onPointerMove={move}
             onPointerUp={up}
             onPointerCancel={() => setDrag(null)}
-            style={drag ? { transform: `translate(${drag.x}px, ${drag.y}px)` } : undefined}
-            className="pointer-events-auto flex touch-none items-center gap-1 rounded-2xl bg-card p-2 shadow-lg ring-1 ring-foreground/10 select-none"
+            style={{ transform: `translate(${drag?.x ?? 0}px, ${drag?.y ?? 0}px)` }}
+            className={cn('pointer-events-auto flex touch-none items-center gap-1 rounded-[1.75rem] bg-card p-2 shadow-xl ring-1 ring-foreground/10 select-none', !drag && 'transition-transform duration-300 ease-(--ease-pop)')}
           >
             <button
               type="button"
@@ -121,11 +124,11 @@ function Popups() {
             >
               <span className="relative shrink-0">
                 <Burst />
-                <Medal icon={iconFor(toast.kind, toast.id)} tier={toast.kind === 'badge' ? toast.tier : 'p'} className="pop" />
+                <Medal icon={iconFor(item.kind, item.id)} tier={item.kind === 'badge' ? item.tier : 'p'} className="pop" />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="type-label line-clamp-2">{toast.title}</span>
-                <span className="type-caption line-clamp-2 text-muted-foreground">{toast.text}</span>
+                <span className="type-label line-clamp-2">{item.title}</span>
+                <span className="type-caption line-clamp-2 text-muted-foreground">{item.text}</span>
               </span>
             </button>
             <Button variant="ghost" className="size-11 shrink-0 text-muted-foreground" aria-label="Dismiss" onPointerDown={(e) => e.stopPropagation()} onClick={close}>

@@ -39,7 +39,7 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
 }
 
 // ---- undo ----
-export const UNDO_MS = 5000
+export const UNDO_MS = 8000
 /** What the toast shows: `undo` takes it back, `end` lets it stand. */
 export type Undo = { text: string; undo: () => void; end: () => void }
 let offer: Undo | null = null

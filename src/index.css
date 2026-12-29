@@ -155,6 +155,9 @@ dialog.sheet::backdrop {
   & > :nth-child(7) { animation-delay: 150ms; }
   & > :nth-child(n + 8) { animation-delay: 175ms; }
 }
+/* Toasts float in with a little give and slide back out. --from is the edge they come from. */
+@utility toast-in { animation: toast-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+@utility toast-out { animation: toast-out 0.24s cubic-bezier(0.5, 0, 0.75, 0) forwards; }
 @utility pop { animation: pop 0.26s var(--ease-pop); }
 @utility shake { animation: shake 0.3s ease-out; }
 /* Skeletons wait a moment, so a fast answer never flashes one */
@@ -166,6 +169,8 @@ dialog.sheet::backdrop {
 @keyframes sheet-in { from { transform: translateY(100%); } }
 @keyframes sheet-out { to { transform: translateY(100%); } }
 @keyframes fade-in { from { opacity: 0; } }
+@keyframes toast-in { 0% { opacity: 0; transform: translateY(var(--from)) scale(0.9); } 45% { opacity: 1; } 62% { transform: translateY(calc(var(--from) * -0.07)) scale(1.012); } }
+@keyframes toast-out { to { opacity: 0; transform: translateY(var(--from)) scale(0.94); } }
 @keyframes runout { to { transform: scaleX(0); } }
 @keyframes enter { from { opacity: 0; transform: translateY(6px); } }
 @keyframes pop { from { transform: scale(0.6); } }

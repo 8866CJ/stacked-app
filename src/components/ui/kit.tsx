@@ -62,6 +62,18 @@ export function useJustBecame(on: boolean) {
   return state.just
 }
 
+/** Keeps the last value for a moment after it goes null, so it can animate out. */
+export function useLinger<T>(value: T | null, ms = 240) {
+  const [item, setItem] = useState(value)
+  if (value && value !== item) setItem(value)
+  useEffect(() => {
+    if (value) return
+    const t = setTimeout(() => setItem(null), ms)
+    return () => clearTimeout(t)
+  }, [value, ms])
+  return { item, leaving: !value && !!item }
+}
+
 /** A number that counts to its new value instead of jumping. First render shows the value at once. */
 export function Num({ value, format = (n) => Math.round(n).toLocaleString('en-US') }: { value: number; format?: (n: number) => string }) {
   const [shown, setShown] = useState(value)
