@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Alert, Loading, More, Skeleton } from '@/components/ui/kit'
 import DeleteButton from '@/money/DeleteButton'
 import { cn } from '@/lib/utils'
+import ProductSheet from './ProductSheet'
 import { fmtDay, inOrder, num, r, type Food, type Targets } from './types'
 
 const FIELDS = [
@@ -79,7 +80,7 @@ function Price({ f }: { f: Food }) {
   return (
     <div>
       <button type="button" aria-expanded={show} onClick={() => setShow(!show)} className="press type-caption min-h-11 min-w-11 rounded-lg text-left text-muted-foreground">
-        {money(f.priceCents)}
+        {money(f.priceCents)}{f.product && (f.confirmedOn ? ' each, confirmed' : ' each, estimated')}
         {prev != null && f.priceChangedOn && ` · was ${money(prev)} → ${money(f.priceCents)} (${pct > 0 ? '+' : ''}${pct}%) on ${fmtDay(f.priceChangedOn)}`}
       </button>
       {show && !hist && <Loading><Skeleton className="h-4 w-40" /></Loading>}
@@ -172,6 +173,7 @@ export default function FoodLibrary({ foods, targets, onChange }: { foods: Food[
       if (err !== UNDONE) setFoodError((err as Error).message)
     }
   }
+  const [product, setProduct] = useState<Food | null>(null)
   const listed = foods.filter((f) => !gone.includes(f.id))
 
   const save = (id: number | null) => async (body: object) => {
@@ -228,15 +230,18 @@ export default function FoodLibrary({ foods, targets, onChange }: { foods: Food[
             <div key={f.id} className="flex items-center gap-2 border-t pt-2">
               <div className="min-w-0 flex-1">
                 <p className="type-label truncate">{f.name} <span className="type-caption text-muted-foreground">· {f.serving}</span></p>
+                {f.product && <p className="type-caption truncate">{f.product}</p>}
                 <p className="type-caption text-muted-foreground">{r(f.protein)} g protein, {r(f.cal)} cal</p>
                 <Price f={f} />
               </div>
-              <Button variant="outline" className="h-11" onClick={() => setEditing(f.id)}>Edit</Button>
+              <Button variant="outline" className="h-11" aria-label={`Edit ${f.name}`} onClick={() => (f.product ? setProduct(f) : setEditing(f.id))}>Edit</Button>
               <DeleteButton label={`Delete ${f.name}`} onDelete={() => remove(f.id)} />
             </div>
           ),
         )}
       </div>
+
+      {product && <ProductSheet food={product} onClose={() => setProduct(null)} onSaved={onChange} />}
 
       <More title="Add a food">
         <FoodForm initial={blank} submitLabel="Add food" onSave={save(null)} />

@@ -3,14 +3,16 @@ import { requireUser } from './auth.ts'
 import { EAT_OUT } from './eatout.ts'
 import { available, DEFAULT_USUALS, RECIPES, type MealName } from './recipes.ts'
 import { FAMILY, planWeek, SCHOOL } from './mealplan.ts'
-import { cheaper, leftAt, PACKS, type BuyRow, type Store } from './packs.ts'
+import { cheaper, leftAt, PACKS, perServing, type Buy, type BuyRow, type Macros, type Pack, type Store } from './packs.ts'
+import { nyNow } from './today.ts'
 
 const food = new Hono<{ Bindings: Env; Variables: { userId: string } }>()
 food.use('*', requireUser)
 
 const SEED_TARGETS = [3200, 170, 90, 420]
-// name, serving, cal, protein, fat, carbs, price_cents (Publix/Costco estimates), store
-export const SEED_FOODS: [string, string, number, number, number, number, number, 'costco' | 'publix'][] = [
+type Seed = [name: string, serving: string, cal: number, protein: number, fat: number, carbs: number, cents: number, store: Store]
+// Typical numbers, used when a product has no label we trust. Price and store only count for foods without a package.
+const TYPICAL: Seed[] = [
   ['Chicken breast', '4 oz raw', 120, 26, 1.5, 0, 75, 'costco'],
   ['Chicken thighs (boneless)', '4 oz raw', 160, 21, 8, 0, 82, 'costco'],
   ['Chicken nuggets (frozen)', '5 pieces', 230, 13, 14, 13, 85, 'publix'],
@@ -27,7 +29,7 @@ export const SEED_FOODS: [string, string, number, number, number, number, number
   ['Milk 2%', '1 cup', 120, 8, 5, 12, 18, 'costco'],
   ['Peanut butter', '2 tbsp', 190, 7, 16, 7, 14, 'publix'],
   ['Protein bar', '1 bar', 200, 20, 7, 22, 115, 'costco'],
-  ['Granola bar', '1 bar', 190, 4, 7, 29, 31, 'costco'],
+  ['Granola bar', '1 pouch (2 bars)', 190, 4, 7, 29, 31, 'costco'],
   ['Broccoli', '1 cup', 30, 2.5, 0.3, 6, 63, 'publix'],
   ['Side salad', '2 cups greens', 20, 1.5, 0, 4, 83, 'costco'],
   ['Apple', '1 medium', 95, 0.5, 0.3, 25, 55, 'costco'],
@@ -39,6 +41,13 @@ export const SEED_FOODS: [string, string, number, number, number, number, number
   ['Shredded Mexican cheese', '1/4 cup', 110, 6, 9, 1, 17, 'costco'],
   [FAMILY, '1 plate', 800, 40, 32, 88, 0, 'publix'],
 ]
+/** The foods as they start out: the cheaper store's real product. */
+export const SEED_FOODS = TYPICAL.map((f): Seed => {
+  const b = PACKS[f[0]]
+  if (!b) return f
+  const s = cheaper(b, 4), n = b[s].per
+  return [f[0], f[1], n?.cal ?? f[2], n?.protein ?? f[3], n?.fat ?? f[4], n?.carbs ?? f[5], perServing(b), s]
+})
 
 // Seed once per user, atomically: one batch (= one transaction). The foods insert is a single statement guarded by
 // "user has no foods yet" (not targets: the goals API may create the targets row first), so parallel first
@@ -111,13 +120,51 @@ const FIELDS: Record<string, string> = { name: 'name', serving: 'serving', cal: 
 const foodField = (k: string, v: unknown) =>
   k === 'name' ? text(v, 60, 'Name') : k === 'serving' ? text(v, 40, 'Serving') : k === 'priceCents' ? num(v, 0, 100000, 'Price', true) : num(v, 0, 5000, k)
 
+// Before a food's numbers change: meals from past days, and meals already ticked, keep the ones they were eaten with.
+const freeze = (db: D1Database, u: string, fid: number) => db.prepare(`update plan_items set (cal, protein, fat, carbs) = (select cal, protein, fat, carbs from foods where id = ?2)
+  where user_id = ?1 and food_id = ?2 and cal is null
+  and (date < ?3 or exists (select 1 from meal_checks m where m.user_id = ?1 and m.date = plan_items.date and m.meal = plan_items.meal))`).bind(u, fid, nyNow().date)
+
+// ---- real products: the baseline in packs.ts, with CJ's own product or price on top ----
+type Own = { foodId: number; store: Store; product: string | null; upc: string | null; size: string | null; servings: number | null; cents: number | null; confirmedOn: string | null } & { [k in keyof Macros]: number | null }
+type Mine = Pack & { per: Macros; generic: boolean; upc: string | null; confirmedOn: string | null }
+const OWN = 'select food_id as foodId, store, product, upc, size, servings, price_cents as cents, confirmed_on as confirmedOn, cal, protein, fat, carbs from food_products where user_id = ?'
+const buyOf = (f: { id: number; name: string }, own: Own[]): (Buy & Record<Store, Mine>) | null => {
+  const base = Object.hasOwn(PACKS, f.name) ? PACKS[f.name] : null
+  if (!base) return null
+  const [, , cal, protein, fat, carbs] = TYPICAL.find((x) => x[0] === f.name)! // typical numbers, for a product with no label
+  const merge = (s: Store): Mine => {
+    const o = own.find((x) => x.foodId === f.id && x.store === s), b = base[s]
+    return {
+      ...b, product: o?.product ?? b.product, size: o?.size ?? b.size, servings: o?.servings ?? b.servings, cents: o?.cents ?? b.cents,
+      per: o && o.cal !== null ? { cal: o.cal, protein: o.protein!, fat: o.fat!, carbs: o.carbs! } : b.per ?? { cal, protein, fat, carbs }, generic: !b.per && (!o || o.cal === null), upc: o?.upc ?? null, confirmedOn: o?.confirmedOn ?? null,
+    }
+  }
+  return { ...base, costco: merge('costco'), publix: merge('publix') }
+}
+/** Buy this food at `s` from now on: its price and nutrition follow that store's product. */
+const useStore = async (db: D1Database, u: string, f: { id: number; name: string }, s: Store, from: string) => {
+  const b = buyOf(f, (await db.prepare(OWN).bind(u).all<Own>()).results), x = b?.[s]
+  if (!x) return void (await db.prepare('update foods set store = ?, store_pinned = 1 where id = ? and user_id = ?').bind(s, f.id, u).run())
+  const cents = Math.round(x.cents / x.servings), n = x.per
+  await db.batch([
+    freeze(db, u, f.id),
+    db.prepare('update foods set cal = ?, protein = ?, fat = ?, carbs = ? where id = ? and user_id = ?').bind(n.cal, n.protein, n.fat, n.carbs, f.id, u),
+    db.prepare('update foods set store = ?, store_pinned = 1, price_cents = ? where id = ? and user_id = ?').bind(s, cents, f.id, u),
+    db.prepare('insert into food_prices (user_id, food_id, price_cents, date) values (?, ?, ?, ?) on conflict (food_id, date) do update set price_cents = excluded.price_cents').bind(u, f.id, cents, from),
+  ])
+}
+
 food.get('/foods', async (c) => {
   // r = this user's prices ranked newest first; rank 2 = the price before the current one
-  const { results } = await c.env.DB.prepare(`with r as (select food_id, price_cents, date, row_number() over (partition by food_id order by date desc) as rn from food_prices where user_id = ?1)
-    select f.id, f.name, f.serving, f.cal, f.protein, f.fat, f.carbs, f.price_cents as priceCents, r2.price_cents as prevPriceCents, r1.date as priceChangedOn
+  const [{ results }, own] = await c.env.DB.batch([c.env.DB.prepare(`with r as (select food_id, price_cents, date, row_number() over (partition by food_id order by date desc) as rn from food_prices where user_id = ?1)
+    select f.id, f.name, f.serving, f.cal, f.protein, f.fat, f.carbs, f.price_cents as priceCents, r2.price_cents as prevPriceCents, r1.date as priceChangedOn, f.store
     from foods f left join r r2 on r2.food_id = f.id and r2.rn = 2 left join r r1 on r1.food_id = f.id and r1.rn = 1 and r2.food_id is not null
-    where f.user_id = ?1 and f.archived = 0 order by f.name collate nocase`).bind(c.get('userId')).all()
-  return c.json(results)
+    where f.user_id = ?1 and f.archived = 0 order by f.name collate nocase`).bind(c.get('userId')), c.env.DB.prepare(OWN).bind(c.get('userId'))])
+  return c.json((results as { id: number; name: string; store: Store }[]).map((f) => {
+    const x = buyOf(f, own.results as Own[])?.[f.store]
+    return { ...f, product: x?.product ?? null, confirmedOn: x?.confirmedOn ?? null }
+  }))
 })
 
 food.post('/foods', async (c) => {
@@ -140,13 +187,14 @@ food.patch('/foods/:id', async (c) => {
   const cur = await c.env.DB.prepare('select price_cents as p from foods where id = ? and user_id = ? and archived = 0').bind(fid, u).first<{ p: number }>()
   if (!cur) return c.json({ error: 'Food not found.' }, 404)
   const np = b.priceCents as number | undefined
-  const [upd] = await c.env.DB.batch([
+  const res = await c.env.DB.batch([
+    ...(keys.some((k) => ['cal', 'protein', 'fat', 'carbs'].includes(k)) ? [freeze(c.env.DB, u, fid)] : []),
     c.env.DB.prepare(`update foods set ${keys.map((k) => FIELDS[k] + ' = ?').join(', ')} where id = ? and user_id = ? returning ${FOOD}`).bind(...vals, fid, u),
     ...(np !== undefined && np !== cur.p
       ? [c.env.DB.prepare('insert into food_prices (user_id, food_id, price_cents, date) values (?, ?, ?, ?) on conflict (food_id, date) do update set price_cents = excluded.price_cents').bind(u, fid, np, d)]
       : []),
   ])
-  return c.json(upd.results[0])
+  return c.json(res.find((x) => x.results.length)!.results[0])
 })
 
 food.get('/foods/:id/prices', async (c) => {
@@ -179,7 +227,7 @@ type Row = { id: number; meal: string; foodId: number; name: string; serving: st
 // price in effect on the item's date (falls back to the current price)
 const PRICE_AT = `coalesce((select fp.price_cents from food_prices fp where fp.food_id = f.id and fp.date <= p.date order by fp.date desc limit 1), f.price_cents)`
 const ITEM = `select p.id, p.meal, p.food_id as foodId, f.name, f.serving, p.servings, p.paid_by as paidBy, p.logged, p.recipe,
-  f.cal, f.protein, f.fat, f.carbs, ${PRICE_AT} as priceCents from plan_items p join foods f on f.id = p.food_id`
+  coalesce(p.cal, f.cal) as cal, coalesce(p.protein, f.protein) as protein, coalesce(p.fat, f.fat) as fat, coalesce(p.carbs, f.carbs) as carbs, ${PRICE_AT} as priceCents from plan_items p join foods f on f.id = p.food_id`
 const toItem = (r: Row) => {
   const { priceCents: _, ...rest } = r
   return { ...rest, logged: !!r.logged, ...scale(r, r.servings) }
@@ -367,19 +415,20 @@ food.post('/log-to-money', async (c) => {
 const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10)
 const mondayOf = (d: string) => addDays(d, -((new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7))
 const isMonday = (d: string) => (mondayOf(d) === d ? d : bad('from must be a Monday.'))
-type Shop = { id: number; name: string; serving: string; store: Store; pinned: number; packCents: number | null; priceCents: number }
+type Shop = { id: number; name: string; serving: string; store: Store; pinned: number; priceCents: number }
 
 async function groceries(db: D1Database, u: string, from: string) {
   const to = addDays(from, 6)
-  const [plan, buyRows, foods, school] = await db.batch([
+  const [plan, buyRows, foods, school, own] = await db.batch([
     // school lunch, family dinner and eating out are never on the shopping list
     db.prepare(`select p.date, p.food_id as id, sum(p.servings) as n from plan_items p join foods f on f.id = p.food_id
       where p.user_id = ?1 and p.date between min(?2, coalesce((select min(list_from) from grocery_buys where user_id = ?1), ?2)) and ?3
       and f.name not in (?4, ?5) and coalesce(p.recipe, '') not like 'out:%' group by p.date, p.food_id`).bind(u, from, to, SCHOOL, FAMILY),
     db.prepare('select food_id as id, list_from as "from", servings, out from grocery_buys where user_id = ? and list_from <= ?').bind(u, from),
-    db.prepare('select id, name, serving, store, store_pinned as pinned, pack_cents as packCents, price_cents as priceCents from foods where user_id = ?').bind(u),
+    db.prepare('select id, name, serving, store, store_pinned as pinned, price_cents as priceCents from foods where user_id = ?').bind(u),
     db.prepare(`select coalesce(sum(cast(round(${PRICE_AT} * p.servings) as integer)), 0) as n from plan_items p join foods f on f.id = p.food_id
       where p.user_id = ? and p.date between ? and ? and f.name = ?`).bind(u, from, to, SCHOOL),
+    db.prepare(OWN).bind(u),
   ])
   const needs = new Map<string, number>() // "food week" -> servings
   for (const r of plan.results as { date: string; id: number; n: number }[]) {
@@ -389,9 +438,9 @@ async function groceries(db: D1Database, u: string, from: string) {
   const list = (foods.results as Shop[]).flatMap((f) => {
     const need = needs.get(`${f.id} ${from}`) ?? 0
     if (!need) return []
-    const known = PACKS[f.name], buys = (buyRows.results as (BuyRow & { id: number })[]).filter((r) => r.id === f.id)
-    const store: Store = known && !f.pinned ? cheaper(f.name, need) : f.store
-    const pack = known ? { ...known[store], cents: f.packCents ?? known[store].cents } : null
+    const known = buyOf(f, own.results as Own[]), buys = (buyRows.results as (BuyRow & { id: number })[]).filter((r) => r.id === f.id)
+    const store: Store = known && !f.pinned ? cheaper(known, need) : f.store
+    const pack = known?.[store] ?? null
     const size = pack?.servings ?? 1
     const left = leftAt(from, buys, (w) => needs.get(`${f.id} ${w}`) ?? 0, known?.keeps ?? 30)
     const bought = buys.find((r) => r.from === from)?.servings ?? 0
@@ -411,7 +460,7 @@ food.get('/grocery', async (c) => {
     const other: Store = store === 'costco' ? 'publix' : 'costco'
     const missing = Math.max(0, need - left)
     return {
-      foodId: f.id, name: known?.name ?? f.name, food: f.name, store, checked, packs: n,
+      foodId: f.id, name: pack?.product ?? f.name, food: f.name, store, checked, confirmedOn: pack?.confirmedOn ?? null, packs: n,
       pack: pack && { unit: pack.unit, units: pack.units, size: pack.size, cents: pack.cents },
       serving: f.serving, servings: Math.round(need * 100) / 100,
       costCents: pack ? n * pack.cents : Math.round((checked ? bought : missing) * f.priceCents),
@@ -421,7 +470,7 @@ food.get('/grocery', async (c) => {
   return c.json({
     from, to: addDays(from, 6),
     items: items.sort((a, b) => a.name.localeCompare(b.name)),
-    have: list.filter((x) => !x.packs && !x.bought).map((x) => ({ foodId: x.f.id, name: x.known?.name ?? x.f.name, left: x.left, serving: x.f.serving })),
+    have: list.filter((x) => !x.packs && !x.bought).map((x) => ({ foodId: x.f.id, name: x.pack?.product ?? x.f.name, left: x.left, serving: x.f.serving })),
     totals: { costCents: items.reduce((a, i) => a + i.costCents, 0), schoolCents },
   })
 })
@@ -453,25 +502,49 @@ food.put('/grocery/out', async (c) => {
 })
 
 const store = (v: unknown): Store => (v === 'costco' || v === 'publix' ? v : bad('store must be costco or publix.'))
-/** Saves a food's store and package price, and what one serving costs from `from` on. */
-const setShop = (db: D1Database, u: string, fid: number, s: Store, packCents: number | null, serving: number, from: string) => db.batch([
-  db.prepare('update foods set store = ?, store_pinned = 1, pack_cents = ?, price_cents = ? where id = ? and user_id = ?').bind(s, packCents, serving, fid, u),
-  db.prepare('insert into food_prices (user_id, food_id, price_cents, date) values (?, ?, ?, ?) on conflict (food_id, date) do update set price_cents = excluded.price_cents').bind(u, fid, serving, from),
-])
-
 food.put('/grocery/store', async (c) => {
   const db = c.env.DB, u = c.get('userId'), b = await json(c), from = isMonday(date(b.from, 'from')), s = store(b.store)
-  const f = await ownFood(db, u, b.foodId), known = PACKS[f.name]
-  if (known) await setShop(db, u, f.id, s, null, Math.round(known[s].cents / known[s].servings), from)
-  else await db.prepare('update foods set store = ?, store_pinned = 1 where id = ? and user_id = ?').bind(s, f.id, u).run()
+  await useStore(db, u, await ownFood(db, u, b.foodId), s, from)
   return c.body(null, 204)
 })
+
+// a price read off a receipt or the shelf
+const setPrice = (db: D1Database, u: string, fid: number, s: Store, cents: number) =>
+  db.prepare(`insert into food_products (user_id, food_id, store, price_cents, confirmed_on) values (?, ?, ?, ?, ?)
+    on conflict (user_id, food_id, store) do update set price_cents = excluded.price_cents, confirmed_on = excluded.confirmed_on`).bind(u, fid, s, cents, nyNow().date)
 
 food.put('/grocery/price', async (c) => {
   const db = c.env.DB, u = c.get('userId'), b = await json(c), from = isMonday(date(b.from, 'from')), s = store(b.store)
   const cents = num(b.packCents, 1, 100000, 'Price', true), f = await ownFood(db, u, b.foodId)
-  const known = PACKS[f.name] ?? bad('That food has no package. Change its price per serving instead.')
-  await setShop(db, u, f.id, s, cents, Math.round(cents / known[s].servings), from)
+  if (!buyOf(f, [])) bad('That food has no package. Change its price per serving instead.')
+  await setPrice(db, u, f.id, s, cents).run()
+  await useStore(db, u, f, s, from)
+  return c.body(null, 204)
+})
+
+food.get('/foods/:id/products', async (c) => {
+  const db = c.env.DB, u = c.get('userId'), f = await ownFood(db, u, id(c.req.param('id')))
+  const [own, row] = await db.batch([db.prepare(OWN).bind(u), db.prepare('select serving, store from foods where id = ? and user_id = ?').bind(f.id, u)])
+  const b = buyOf(f, own.results as Own[]) ?? bad('That food has no package.')
+  const { serving, store: s } = row.results[0] as { serving: string; store: Store }
+  return c.json({ serving, grams: b.grams, store: s, costco: b.costco, publix: b.publix })
+})
+
+// CJ buys a different product: from the barcode or typed off the label
+food.put('/foods/:id/product', async (c) => {
+  const db = c.env.DB, u = c.get('userId'), b = await json(c), f = await ownFood(db, u, id(c.req.param('id'))), s = store(b.store)
+  if (!buyOf(f, [])) bad('That food has no package.')
+  const upc = b.upc === null || b.upc === undefined ? null : typeof b.upc === 'string' && /^\d{8,14}$/.test(b.upc) ? b.upc : bad('A barcode is 8 to 14 digits.')
+  const v = [text(b.product, 80, 'Product'), upc, typeof b.size === 'string' && b.size.trim().length <= 40 ? b.size.trim() : bad('Size must be 40 characters or less.'),
+    num(b.servings, 0.25, 1000, 'Servings per package'), num(b.cal, 0, 2000, 'Calories'), num(b.protein, 0, 200, 'Protein'), num(b.fat, 0, 200, 'Fat'), num(b.carbs, 0, 300, 'Carbs')]
+  const cents = b.cents === undefined ? null : num(b.cents, 1, 100000, 'Price', true) // only sent when CJ typed it
+  await db.batch([
+    db.prepare(`insert into food_products (user_id, food_id, store, product, upc, size, servings, cal, protein, fat, carbs) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      on conflict (user_id, food_id, store) do update set product = excluded.product, upc = excluded.upc, size = excluded.size, servings = excluded.servings,
+      cal = excluded.cal, protein = excluded.protein, fat = excluded.fat, carbs = excluded.carbs`).bind(u, f.id, s, ...v),
+    ...(cents === null ? [] : [setPrice(db, u, f.id, s, cents)]),
+  ])
+  await useStore(db, u, f, s, nyNow().date)
   return c.body(null, 204)
 })
 

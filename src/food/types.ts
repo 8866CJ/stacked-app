@@ -1,4 +1,4 @@
-export type Food = { id: number; name: string; serving: string; cal: number; protein: number; fat: number; carbs: number; priceCents: number; prevPriceCents?: number | null; priceChangedOn?: string | null }
+export type Food = { id: number; name: string; serving: string; cal: number; protein: number; fat: number; carbs: number; priceCents: number; prevPriceCents?: number | null; priceChangedOn?: string | null; product?: string | null; confirmedOn?: string | null }
 export type Meal = 'breakfast' | 'lunch' | 'snack' | 'dinner' | 'late'
 export type Item = {
   id: number

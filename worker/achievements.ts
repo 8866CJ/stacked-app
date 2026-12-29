@@ -165,7 +165,7 @@ export async function getAchievements(db: D1Database, u: string, today: string) 
     // up to Sunday: meals planned for the rest of this week count as planning, nothing else after today is used
     db.prepare(`select date, count(*) as planned, sum(ticked) as ticked, total(protein) as protein, total(protein * ticked) as eaten,
         group_concat(recipe) as recipes, group_concat(case when ticked then recipe end) as made
-      from (select p.date, p.meal, max(c.meal is not null) as ticked, sum(f.protein * p.servings) as protein, max(p.recipe) as recipe
+      from (select p.date, p.meal, max(c.meal is not null) as ticked, sum(coalesce(p.protein, f.protein) * p.servings) as protein, max(p.recipe) as recipe
         from plan_items p join foods f on f.id = p.food_id and f.user_id = p.user_id
         left join meal_checks c on c.user_id = p.user_id and c.date = p.date and c.meal = p.meal
         where p.user_id = ?1 and p.date <= ?2 group by p.date, p.meal)

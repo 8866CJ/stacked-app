@@ -6,12 +6,15 @@ import { Input } from '@/components/ui/input'
 import { Alert, Bar, Loading, More, Num, Segmented, Sheet, Skeleton } from '@/components/ui/kit'
 import { cn } from '@/lib/utils'
 import { amount } from './amount'
+import ProductSheet from './ProductSheet'
 import { dollars, packCount, pick, STORES, toAnyList, toCsv, toJson, toText, totalCents, type ShareItem, type Store } from './share'
 import { fmtDay, inOrder, type Food } from './types'
 import { offerUndo } from '@/lib/saves'
 
 type Item = ShareItem & {
   foodId: number
+  food: string
+  confirmedOn: string | null
   serving: string
   servings: number
   other: { store: Store; costCents: number } | null
@@ -62,6 +65,7 @@ export default function Groceries({ onPlan }: { onPlan: () => void }) {
   const [loadError, setLoadError] = useState('')
   const [open, setOpen] = useState<number | null>(null)
   const [price, setPrice] = useState('')
+  const [product, setProduct] = useState<Item | null>(null)
   const [moved, setMoved] = useState<number | null>(null)
   const [arrive] = useState(() => !cached(listPath(monday(today()))))
 
@@ -150,7 +154,7 @@ export default function Groceries({ onPlan }: { onPlan: () => void }) {
     if (cents === null) return setError('Enter a price above $0.')
     setOpen(null)
     if (item.pack)
-      save(at, (l) => change(l, id, (i) => (i.pack && i.store === item.store ? { ...i, pack: { ...i.pack, cents }, costCents: i.packs * cents } : i)), () =>
+      save(at, (l) => change(l, id, (i) => (i.pack && i.store === item.store ? { ...i, confirmedOn: today(), pack: { ...i.pack, cents }, costCents: i.packs * cents } : i)), () =>
         api('/api/food/grocery/price', { method: 'PUT', body: { foodId: id, store: item.store, packCents: cents, from: at } }),
       )
     else
@@ -230,12 +234,13 @@ export default function Groceries({ onPlan }: { onPlan: () => void }) {
                             <Button type="submit" className="h-11 min-w-20">Save</Button>
                           </div>
                         </form>
+                        {i.pack && <Button variant="outline" className="h-11" onClick={() => setProduct(i)}>Change product or scan it</Button>}
                         {i.other && (
                           <Button variant="outline" className="h-11" onClick={() => move(i, i.other!.store)}>
                             Move to {storeName(i.other.store)}, about {money(i.other.costCents)}
                           </Button>
                         )}
-                        <p className="type-caption text-muted-foreground">This week needs {amount(i)}.</p>
+                        <p className="type-caption text-muted-foreground">{i.pack && (i.confirmedOn ? `Price confirmed ${fmtDay(i.confirmedOn)}. ` : 'Estimated price. ')}This week needs {amount(i)}.</p>
                       </div>
                     )}
                   </div>
@@ -271,13 +276,14 @@ export default function Groceries({ onPlan }: { onPlan: () => void }) {
               <div className="type-caption grid gap-1 text-muted-foreground tabular-nums">
                 <p>{groups.map((g) => `${g.label} ${dollars(totalCents(g.rows))}`).join(', ')}</p>
                 {list.totals.schoolCents > 0 && <p>Plus {money(list.totals.schoolCents)} for school lunches</p>}
-                <p>Typical prices, saved December 2026. Tap one to change it.</p>
+                <p>{items.filter((i) => i.confirmedOn).length} of {items.length} prices confirmed. Tap a price to enter the real one.</p>
               </div>
               <Button variant="outline" className="h-11" onClick={() => setSharing(true)}>Share list</Button>
             </Card>
           )}
         </div>
       )}
+      {product && <ProductSheet food={{ id: product.foodId, name: product.food }} store={product.store} onClose={() => setProduct(null)} onSaved={() => { seq.current++; setOpen(null); return refresh() }} />}
       {sharing && list && <ShareSheet items={list.items} from={from} to={to} onClose={() => setSharing(false)} />}
     </div>
   )
