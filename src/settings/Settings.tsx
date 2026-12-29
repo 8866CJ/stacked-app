@@ -138,7 +138,7 @@ function Phone() {
             <Fragment key={name}><dt className="font-medium">{name}</dt><dd className="text-muted-foreground">{what}</dd></Fragment>
           ))}
         </dl>
-        <p className="text-sm text-muted-foreground">The other buttons run your shortcuts, so keep the names Log Spend and Return Home, and Log Weight and Return Home. iPhone decides when widgets refresh, so they can be a bit behind.</p>
+        <p className="text-sm text-muted-foreground">The other buttons run your shortcuts, so keep the names Log Spend and Return Home, and Log Weight and Return Home. After a change in Stacked, tap the round arrow on the widget to update it.</p>
       </More>
     </div>
   )

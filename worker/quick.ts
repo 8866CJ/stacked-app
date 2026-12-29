@@ -89,6 +89,15 @@ quick.on(['GET', 'POST'], '/ate', async (c) => {
   return c.text(`${m.title} done: ${m.name}. ${after ? `Next: ${after.name}.` : 'That was the last one today.'}`)
 })
 
+// Takes back the newest tick, but only a recent one: the widget offers it right after a tap.
+quick.post('/undo', async (c) => {
+  const db = c.env.DB, u = c.get('userId'), { date } = nyNow()
+  const last = await db.prepare(`delete from meal_checks where user_id = ?1 and date = ?2 and created_at > unixepoch() - 900
+    and meal = (select meal from meal_checks where user_id = ?1 and date = ?2 order by created_at desc, rowid desc limit 1) returning meal`).bind(u, date).first<{ meal: string }>()
+  if (!last) return c.text('Nothing to undo.')
+  return c.text(`${(await getDay(db, u, date)).meals.find((x) => x.meal === last.meal)?.title ?? 'Meal'} undone.`)
+})
+
 quick.post('/weight', async (c) => {
   const db = c.env.DB, u = c.get('userId'), w = Number((await body(c)).weight)
   const unit = (await db.prepare('select unit from prefs where user_id = ?').bind(u).first<{ unit: string }>())?.unit ?? 'lb'

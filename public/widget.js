@@ -58,6 +58,19 @@ function ateButton(w, row) {
   if (typeof row.setAction !== 'function') return void row.addButton('Ate it', { id: 'ate' })
   button(row, 'Ate it', null, true).setAction('Ate it', { id: 'ate' })
 }
+// Stacked can't tell a widget to redraw, but the widget's own buttons can: Undo right after a tap, otherwise refresh.
+function sideButton(w, row, d, small) {
+  if (!canTap(w) || typeof row.setAction !== 'function') return
+  hasButton = true
+  const id = d.canUndo ? 'undo' : 'refresh', name = d.canUndo ? 'Undo' : 'Refresh'
+  if (d.canUndo && !small) return void button(row, name, null).setAction(name, { id })
+  const b = row.addStack()
+  b.backgroundColor = C.chip
+  b.cornerRadius = 10
+  b.setPadding(8, 10, 8, 10)
+  icon(b, d.canUndo ? 'arrow.uturn.backward' : 'arrow.clockwise', 16, C.text)
+  b.setAction(name, { id })
+}
 // The arc is dots along a circle (Scriptable paths have no arcs). The track is one stroke, so its see-through color doesn't pile up.
 function ring(share, px, line, on, off) {
   const d = new DrawContext()
@@ -108,6 +121,7 @@ const VIEWS = {
     if (m) ateButton(w, row)
     button(row, 'Spent', runs(SHORTCUT.spend))
     button(row, 'Weight', runs(SHORTCUT.weight))
+    sideButton(w, row, d)
     row.addSpacer()
   },
   meals(w, d) {
@@ -129,11 +143,11 @@ const VIEWS = {
       w.addSpacer(7)
     }
     w.addSpacer()
-    if (nextMeal(d)) {
-      const row = w.addStack()
-      ateButton(w, row)
-      row.addSpacer()
-    }
+    const row = w.addStack()
+    row.spacing = 8
+    if (nextMeal(d)) ateButton(w, row)
+    sideButton(w, row, d)
+    row.addSpacer()
   },
   meal(w, d) {
     const m = nextMeal(d)
@@ -145,12 +159,19 @@ const VIEWS = {
       label(w, d.note || `${num(m.cal)} cal, ${num(m.protein)} g protein`, 11, { color: d.note ? C.accent : C.quiet, bold: !!d.note })
       if (canTap(w)) {
         w.addSpacer(4)
-        ateButton(w, w.addStack())
+        const row = w.addStack()
+        row.spacing = 8
+        ateButton(w, row)
+        sideButton(w, row, d, true)
       } else {
         w.addSpacer(2)
         label(w, 'Tap when eaten', 12, { color: C.accent, bold: true })
         w.url = runs(SHORTCUT.ate)
       }
+    } else if (canTap(w)) {
+      if (d.note) label(w, d.note, 11, { color: C.accent, bold: true })
+      w.addSpacer(4)
+      sideButton(w, w.addStack(), d, true)
     }
   },
   workout(w, d) {
@@ -316,8 +337,8 @@ async function load(origin, key) {
 
 // The widget is drawn again by a separate run after a tap, so what happened is left in a file for it.
 const noteFile = (fm) => fm.joinPath(fm.documentsDirectory(), 'stacked-note.json')
-async function markAte(origin, key) {
-  const req = new Request(origin + '/api/quick/ate')
+async function send(origin, key, action) {
+  const req = new Request(origin + '/api/quick/' + action)
   req.method = 'POST'
   req.headers = { Authorization: 'Bearer ' + key }
   req.timeoutInterval = 10
@@ -332,34 +353,38 @@ async function markAte(origin, key) {
   // every tap leaves a line, so it's clear the button worked
   const text = saved ? reply.split(/[:.]/)[0] + '.' : status === 401 ? 'Key problem. Tap the script in Scriptable.' : `Couldn't save${status ? ` (${status})` : ''}. Try again.`
   const fm = FileManager.local()
-  fm.writeString(noteFile(fm), JSON.stringify({ at: Date.now(), text }))
+  fm.writeString(noteFile(fm), JSON.stringify({ at: Date.now(), text, undo: saved && action === 'ate' }))
 }
-function note() {
+// { text } for 2 minutes after a tap, { undo } for 10
+function lastTap() {
   const fm = FileManager.local()
   try {
-    const n = fm.fileExists(noteFile(fm)) && JSON.parse(fm.readString(noteFile(fm)))
-    return n && Date.now() - n.at < 2 * 60 * 1000 ? n.text : ''
+    const n = fm.fileExists(noteFile(fm)) && JSON.parse(fm.readString(noteFile(fm))), age = n ? Date.now() - n.at : Infinity
+    return { text: age < 2 * 60e3 ? n.text : '', undo: age < 10 * 60e3 && !!n.undo }
   } catch {
-    return '' // unreadable file: no line
+    return { text: '', undo: false } // unreadable file: no line
   }
 }
 
 const PREVIEWS = [['Today (medium)', 'today', 'medium', 'presentMedium'], ['Meals (large)', 'meals', 'large', 'presentLarge'], ['Meal (small)', 'meal', 'small', 'presentSmall'], ['Workout (small)', 'workout', 'small', 'presentSmall'], ['Money (small)', 'money', 'small', 'presentSmall'], ['Protein (small)', 'protein', 'small', 'presentSmall']]
 
 module.exports.run = async (origin) => {
-  const tapped = args.widgetAction?.id === 'ate' // the widget's own button, never a normal refresh
+  const action = args.widgetAction?.id // the widget's own buttons, null on a normal refresh
+  const tapped = ['ate', 'undo', 'refresh'].includes(action)
   const inApp = config.runsInApp && !tapped
   let key = Keychain.contains(KEY) ? Keychain.get(KEY) : null
   if (!key && inApp) key = await askKey()
   let data = null, problem = 'Open Scriptable and tap this script once to add your key.'
-  if (tapped && key) await markAte(origin, key)
+  if (key && (action === 'ate' || action === 'undo')) await send(origin, key, action)
   while (key && !data) {
     try {
       data = await load(origin, key)
-      data.note = note()
+      const last = lastTap()
+      data.note = last.text
+      data.canUndo = last.undo && data.food.meals.some((m) => m.eaten)
     } catch (e) {
       const wrong = e.message === 'KEY'
-      problem = wrong ? 'Your key stopped working. Open Scriptable and tap this script to add the new one.' : note() || e.message
+      problem = wrong ? 'Your key stopped working. Open Scriptable and tap this script to add the new one.' : lastTap().text || e.message
       if (wrong && !tapped) Keychain.remove(KEY) // the redraw after a tap finds out and says why
       key = wrong && inApp ? await askKey('That key did not work.') : null
     }
@@ -376,7 +401,7 @@ module.exports.run = async (origin) => {
   }
   const w = data ? build(data, config.widgetFamily, (args.widgetParameter || '').trim().toLowerCase()) : message(problem, config.widgetFamily)
   if (!w.url && !hasButton) w.url = origin
-  w.refreshAfterDate = new Date(Date.now() + (note() ? 2 : 15) * 60 * 1000)
+  w.refreshAfterDate = new Date(Date.now() + (lastTap().text ? 2 : 15) * 60 * 1000)
   if (!tapped || config.widgetFamily) Script.setWidget(w)
   Script.complete()
 }
