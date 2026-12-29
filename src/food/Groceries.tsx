@@ -3,18 +3,29 @@ import { addDays, api, cached, monday, money, today, toCents, useRefreshOnFocus 
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { Alert, Bar, Loading, Num, Segmented, Sheet, Skeleton } from '@/components/ui/kit'
+import { Alert, Bar, Loading, More, Num, Segmented, Sheet, Skeleton } from '@/components/ui/kit'
 import { cn } from '@/lib/utils'
 import { amount } from './amount'
-import { pick, STORES, toAnyList, toCsv, toJson, toText } from './share'
+import { dollars, packCount, pick, STORES, toAnyList, toCsv, toJson, toText, totalCents, type ShareItem, type Store } from './share'
 import { fmtDay, inOrder, type Food } from './types'
+import { offerUndo } from '@/lib/saves'
 
-type Item = { foodId: number; store: 'costco' | 'publix'; checked: boolean; name: string; serving: string; servings: number; costCents: number; myCostCents: number }
-type List = { items: Item[]; totals: { costCents: number; myCostCents: number } }
-type Tap = { from: string; id: number; checked: boolean }
+type Item = ShareItem & {
+  foodId: number
+  serving: string
+  servings: number
+  other: { store: Store; costCents: number } | null
+  moving?: boolean // moved to the other store; its package there isn't known until the reload
+}
+type Have = { foodId: number; name: string; left: number; serving: string }
+/** `adding`: said "We're out", waiting for the server to price it */
+type List = { items: Item[]; have: Have[]; adding?: Have[]; totals: { costCents: number; schoolCents: number } }
+// A change shown before the server has it. Each one must be safe to apply twice.
+type Patch = { from: string; apply: (l: List) => List }
 
 const listPath = (from: string) => `/api/food/grocery?from=${from}&to=${addDays(from, 6)}`
-const tick = (l: List, taps: Tap[]): List => ({ ...l, items: l.items.map((i) => ({ ...i, checked: taps.filter((t) => t.id === i.foodId).at(-1)?.checked ?? i.checked })) })
+const storeName = (s: Store) => STORES.find(([v]) => v === s)![1]
+const change = (l: List, id: number, f: (i: Item) => Item): List => ({ ...l, items: l.items.map((i) => (i.foodId === id ? f(i) : i)) })
 
 export const GrocerySkeleton = () => (
   <Loading>
@@ -43,19 +54,19 @@ export default function Groceries({ onPlan }: { onPlan: () => void }) {
   const from = addDays(monday(today()), week), to = addDays(from, 6)
   const [sharing, setSharing] = useState(false)
   const [lists, setLists] = useState<Record<string, List>>({})
-  const [pending, setPending] = useState<Tap[]>([])
+  const [pending, setPending] = useState<Patch[]>([])
   // bumped by every save: an answer asked for before it is out of date
   const seq = useRef(0)
   const [foods, setFoods] = useState(() => cached<Food[]>('/api/food/foods') ?? [])
   const [error, setError] = useState('')
   const [loadError, setLoadError] = useState('')
-  const [editing, setEditing] = useState<number | null>(null)
+  const [open, setOpen] = useState<number | null>(null)
   const [price, setPrice] = useState('')
-  const [saving, setSaving] = useState(false)
+  const [moved, setMoved] = useState<number | null>(null)
   const [arrive] = useState(() => !cached(listPath(monday(today()))))
 
   const stored = lists[from] ?? cached<List>(listPath(from))
-  const list = stored && tick(stored, pending.filter((p) => p.from === from))
+  const list = stored && pending.filter((p) => p.from === from).reduce((l, p) => p.apply(l), stored)
 
   const load = useCallback(async (start: string) => {
     const at = seq.current
@@ -81,117 +92,190 @@ export default function Groceries({ onPlan }: { onPlan: () => void }) {
   if (list && sunk?.from !== from) setSunk({ from, ids: list.items.filter((i) => i.checked).map((i) => i.foodId) })
   useRefreshOnFocus(() => refresh().then(() => setSunk(null)))
 
-  async function toggle(id: number, checked: boolean) {
-    const tap = { from, id, checked }
+  // Shows the change now, saves in tap order, drops it again if the save fails. Also runs from the undo toast.
+  async function save(at: string, apply: Patch['apply'], job: () => Promise<unknown>) {
+    const patch = { from: at, apply }
     seq.current++
-    setPending((x) => [...x, tap])
+    setPending((x) => [...x, patch])
     setError('')
     try {
-      await inOrder(() => api('/api/food/grocery/check', { method: 'PUT', body: { from: tap.from, foodId: id, checked } }))
+      await inOrder(job)
       setLists((all) => {
-        const l = all[tap.from] ?? cached<List>(listPath(tap.from))
-        return l ? { ...all, [tap.from]: tick(l, [tap]) } : all
+        const l = all[at] ?? cached<List>(listPath(at))
+        return l ? { ...all, [at]: apply(l) } : all
       })
     } catch (e) {
       setError((e as Error).message)
     }
     seq.current++
-    setPending((x) => x.filter((p) => p !== tap))
-    load(tap.from).catch(() => {})
+    setPending((x) => x.filter((p) => p !== patch))
+    load(at).catch(() => {})
   }
 
-  async function savePrice(id: number) {
-    const priceCents = toCents(price)
-    if (priceCents === null) return setError('Enter a price above $0.')
-    setSaving(true)
-    try {
-      await inOrder(() => api(`/api/food/foods/${id}`, { method: 'PATCH', body: { priceCents, date: from } }))
-      seq.current++
-      await refresh()
-      setError('')
-      setEditing(null)
-    } catch (e) {
-      setError((e as Error).message)
-    }
-    setSaving(false)
+  const toggle = (id: number, checked: boolean) =>
+    save(from, (l) => change(l, id, (i) => ({ ...i, checked })), () => api('/api/food/grocery/check', { method: 'PUT', body: { from, foodId: id, checked } }))
+
+  function move(item: Item, store: Store) {
+    const id = item.foodId, at = from
+    const put = (to: Store) => () => api('/api/food/grocery/store', { method: 'PUT', body: { foodId: id, store: to, from: at } })
+    setOpen(null)
+    setMoved(id)
+    save(at, (l) => change(l, id, (i) => (i.store === store ? i : { ...i, store, pack: null, moving: true, costCents: i.other?.costCents ?? i.costCents, other: { store: i.store, costCents: i.costCents } })), put(store))
+    offerUndo(`Moved ${item.name} to ${storeName(store)}`, () => {
+      setMoved(id)
+      save(at, (l) => change(l, id, (i) => ({ ...item, checked: i.checked })), put(item.store))
+    })
+  }
+
+  function weAreOut(h: Have) {
+    const at = from
+    const put = (out: boolean) => () => api('/api/food/grocery/out', { method: 'PUT', body: { from: at, foodId: h.foodId, out } })
+    const others = <T extends { foodId: number }>(rows: T[] = []) => rows.filter((x) => x.foodId !== h.foodId)
+    setMoved(h.foodId)
+    save(at, (l) => (l.have.some((x) => x.foodId === h.foodId) ? { ...l, have: others(l.have), adding: [...others(l.adding), h] } : l), put(true))
+    offerUndo(`Added ${h.name} to the list`, () =>
+      save(at, (l) => ({ ...l, items: others(l.items), adding: others(l.adding), have: [...others(l.have), h] }), put(false)),
+    )
+  }
+
+  function openRow(i: Item) {
+    const cents = i.pack ? i.pack.cents : foods.find((f) => f.id === i.foodId)?.priceCents
+    setPrice(cents === undefined ? '' : (cents / 100).toFixed(2))
+    setError('')
+    setOpen(open === i.foodId ? null : i.foodId)
+  }
+
+  function savePrice(item: Item) {
+    const cents = toCents(price), id = item.foodId, at = from
+    if (cents === null) return setError('Enter a price above $0.')
+    setOpen(null)
+    if (item.pack)
+      save(at, (l) => change(l, id, (i) => (i.pack && i.store === item.store ? { ...i, pack: { ...i.pack, cents }, costCents: i.packs * cents } : i)), () =>
+        api('/api/food/grocery/price', { method: 'PUT', body: { foodId: id, store: item.store, packCents: cents, from: at } }),
+      )
+    else
+      save(at, (l) => change(l, id, (i) => ({ ...i, costCents: Math.round(i.servings * cents) })), async () => {
+        await api(`/api/food/foods/${id}`, { method: 'PATCH', body: { priceCents: cents, date: at } })
+        setFoods((all) => all.map((f) => (f.id === id ? { ...f, priceCents: cents } : f)))
+      })
   }
 
   const low = sunk?.ids ?? []
   const items = [...(list?.items ?? [])].sort((a, b) => Number(low.includes(a.foodId)) - Number(low.includes(b.foodId)))
+  const have = list?.have ?? [], adding = list?.adding ?? []
   const inCart = items.filter((i) => i.checked).length
+  const groups = STORES.map(([store, label]) => ({ store, label, rows: items.filter((i) => i.store === store) })).filter((g) => g.rows.length)
 
   return (
     <div className="flex flex-col gap-6">
-      <Segmented label="Week" options={[[0, 'This week'], [7, 'Next week']] as const} value={week} onChange={(w) => { setWeek(w); setError(''); setEditing(null) }} />
+      <Segmented label="Week" options={[[0, 'This week'], [7, 'Next week']] as const} value={week} onChange={(w) => { setWeek(w); setError(''); setOpen(null); setMoved(null) }} />
       <Alert>{error || loadError}</Alert>
 
       {!list ? (
         !loadError && <GrocerySkeleton />
-      ) : items.length === 0 ? (
+      ) : !items.length && !have.length && !adding.length ? (
         <Card className="enter gap-3 p-4">
           <p className="text-muted-foreground">Nothing planned for {fmtDay(from)} to {fmtDay(to)}. Your list builds itself from your meals.</p>
           <Button className="h-12" onClick={onPlan}>Plan meals</Button>
         </Card>
       ) : (
         <div className={cn('flex flex-col gap-6', arrive && 'stagger')}>
-          <div key={from} className="grid gap-1">
-            <p><span className="type-display"><Num value={inCart} /></span> <span className="text-muted-foreground">of {items.length} in the cart</span></p>
-            <Bar value={inCart} max={items.length} label="Items in the cart" />
-            <p className="type-caption text-muted-foreground">Tap a price to change it.</p>
-          </div>
-          {STORES.map(([store, label]) => {
-            const group = items.filter((i) => i.store === store)
-            if (!group.length) return null
-            return (
-          <Card key={store} className="gap-0 p-4">
-            <p className="type-heading flex justify-between pb-1"><span>{label}</span><span className="tabular-nums">{money(group.reduce((a, i) => a + i.costCents, 0))}</span></p>
-            {group.map((i) => {
-              const done = i.checked
-              return (
-                <div key={i.foodId} className={cn('border-t py-1 transition-colors duration-150 first:border-t-0', done && 'text-muted-foreground')}>
-                  <div className="flex items-center gap-1">
-                    <label className="press flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg">
-                      <input type="checkbox" className="size-6 shrink-0 accent-primary" checked={done} onChange={() => toggle(i.foodId, !done)} />
-                      <span className={cn('min-w-0', done && 'line-through')}>
-                        <span className="type-label block">{i.name}</span>
-                        <span className="type-caption block text-muted-foreground">{amount(i)}</span>
-                      </span>
-                    </label>
-                    <button
-                      type="button"
-                      aria-label={`${money(i.costCents)}, change the price of ${i.name}`}
-                      aria-expanded={editing === i.foodId}
-                      className="press type-caption min-h-11 min-w-16 shrink-0 rounded-lg text-right tabular-nums"
-                      onClick={() => {
-                        const f = foods.find((x) => x.id === i.foodId)
-                        setPrice(f ? (f.priceCents / 100).toFixed(2) : '')
-                        setEditing(editing === i.foodId ? null : i.foodId)
-                      }}
-                    >
-                      {money(i.costCents)}
-                    </button>
-                  </div>
-                  {editing === i.foodId && (
-                    <div className="enter grid gap-1 pb-2">
-                      <label className="type-label" htmlFor="price">Price for {i.serving}</label>
-                      <div className="flex gap-2">
-                        <Input id="price" className="h-11" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
-                        <Button className="h-11 min-w-20" disabled={saving} onClick={() => savePrice(i.foodId)}>{saving ? 'Saving…' : 'Save'}</Button>
-                        <Button variant="outline" className="h-11" onClick={() => setEditing(null)}>Cancel</Button>
-                      </div>
+          {items.length > 0 ? (
+            <div key={from} className="grid gap-1">
+              <p><span className="type-display"><Num value={inCart} /></span> <span className="text-muted-foreground">of {items.length} in the cart</span></p>
+              <Bar value={inCart} max={items.length} label="Items in the cart" />
+            </div>
+          ) : (
+            !adding.length && <p className="text-muted-foreground">Nothing to buy this week.</p>
+          )}
+          {groups.map((g) => (
+            <Card key={g.store} className="gap-0 p-4">
+              <p className="type-heading flex justify-between pb-1"><span>{g.label}</span><span className="tabular-nums">{money(totalCents(g.rows))}</span></p>
+              {g.rows.map((i) => {
+                const done = i.checked
+                return (
+                  <div key={i.foodId} className={cn('border-t py-1 transition-colors duration-150 first-of-type:border-t-0', done && 'text-muted-foreground', moved === i.foodId && 'enter')}>
+                    <div className="flex items-center gap-1">
+                      <label className="press flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg">
+                        <input type="checkbox" className="size-6 shrink-0 accent-primary" checked={done} onChange={() => toggle(i.foodId, !done)} />
+                        <span className={cn('min-w-0 wrap-break-word', done && 'line-through')}>
+                          <span className="type-label block">{i.name}</span>
+                          <span className="type-caption block">
+                            {i.pack ? (
+                              <>{packCount(i.packs, i.pack)} <span className="text-muted-foreground">{i.pack.size}</span></>
+                            ) : (
+                              <span className="text-muted-foreground">{i.moving ? 'Finding the package…' : amount(i)}</span>
+                            )}
+                          </span>
+                        </span>
+                      </label>
+                      <button
+                        type="button"
+                        aria-label={`${money(i.costCents)}, change the price of ${i.name}`}
+                        aria-expanded={open === i.foodId}
+                        className="press type-caption min-h-11 min-w-16 shrink-0 rounded-lg text-right tabular-nums"
+                        onClick={() => openRow(i)}
+                      >
+                        {money(i.costCents)}
+                      </button>
                     </div>
-                  )}
-                </div>
-              )
-            })}
-          </Card>
-            )
-          })}
-          <Card className="gap-2 p-4">
-            <p className="type-heading tabular-nums">Estimated total {money(list.totals.costCents)}</p>
-            <p className="type-caption text-muted-foreground tabular-nums">Family {money(list.totals.costCents - list.totals.myCostCents)}, you {money(list.totals.myCostCents)}</p>
-            <Button variant="outline" className="h-11" onClick={() => setSharing(true)}>Share list</Button>
-          </Card>
+                    {open === i.foodId && !i.moving && (
+                      <div className="enter grid gap-2 pt-1 pb-2">
+                        <form className="grid gap-1" onSubmit={(e) => { e.preventDefault(); savePrice(i) }}>
+                          <label className="type-label" htmlFor="price">
+                            Price for {i.pack ? `1 ${i.pack.unit}${i.pack.size && `, ${i.pack.size}`}` : i.serving}
+                          </label>
+                          <div className="flex gap-2">
+                            <Input id="price" className="h-11 min-w-0" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
+                            <Button type="submit" className="h-11 min-w-20">Save</Button>
+                          </div>
+                        </form>
+                        {i.other && (
+                          <Button variant="outline" className="h-11" onClick={() => move(i, i.other!.store)}>
+                            Move to {storeName(i.other.store)}, about {money(i.other.costCents)}
+                          </Button>
+                        )}
+                        <p className="type-caption text-muted-foreground">This week needs {amount(i)}.</p>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </Card>
+          ))}
+          {adding.length > 0 && (
+            <Card className="enter gap-1 p-4">
+              {adding.map((h) => (
+                <p key={h.foodId} className="type-label flex justify-between gap-2"><span>{h.name}</span><span className="type-caption text-muted-foreground">Adding…</span></p>
+              ))}
+            </Card>
+          )}
+          {have.length > 0 && (
+            <More title={`Already have (${have.length})`}>
+              <ul className="grid gap-2">
+                {have.map((h) => (
+                  <li key={h.foodId} className="flex items-center gap-3">
+                    <span className="min-w-0 flex-1 wrap-break-word">
+                      <span className="type-label block">{h.name}</span>
+                      <span className="type-caption block text-muted-foreground">About {amount({ serving: h.serving, servings: h.left })} left</span>
+                    </span>
+                    <Button variant="outline" className="h-11" aria-label={`We're out of ${h.name}`} onClick={() => weAreOut(h)}>We're out</Button>
+                  </li>
+                ))}
+              </ul>
+            </More>
+          )}
+          {items.length > 0 && (
+            <Card className="gap-2 p-4">
+              <p className="type-heading tabular-nums">About {dollars(totalCents(items))} at checkout</p>
+              <div className="type-caption grid gap-1 text-muted-foreground tabular-nums">
+                <p>{groups.map((g) => `${g.label} ${dollars(totalCents(g.rows))}`).join(', ')}</p>
+                {list.totals.schoolCents > 0 && <p>Plus {money(list.totals.schoolCents)} for school lunches</p>}
+                <p>Typical prices, saved December 2026. Tap one to change it.</p>
+              </div>
+              <Button variant="outline" className="h-11" onClick={() => setSharing(true)}>Share list</Button>
+            </Card>
+          )}
         </div>
       )}
       {sharing && list && <ShareSheet items={list.items} from={from} to={to} onClose={() => setSharing(false)} />}

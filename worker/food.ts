@@ -3,6 +3,7 @@ import { requireUser } from './auth.ts'
 import { EAT_OUT } from './eatout.ts'
 import { available, DEFAULT_USUALS, RECIPES, type MealName } from './recipes.ts'
 import { FAMILY, planWeek, SCHOOL } from './mealplan.ts'
+import { cheaper, leftAt, PACKS, type BuyRow, type Store } from './packs.ts'
 
 const food = new Hono<{ Bindings: Env; Variables: { userId: string } }>()
 food.use('*', requireUser)
@@ -10,32 +11,32 @@ food.use('*', requireUser)
 const SEED_TARGETS = [3200, 170, 90, 420]
 // name, serving, cal, protein, fat, carbs, price_cents (Publix/Costco estimates), store
 export const SEED_FOODS: [string, string, number, number, number, number, number, 'costco' | 'publix'][] = [
-  ['Chicken breast', '4 oz raw', 120, 26, 1.5, 0, 90, 'costco'],
-  ['Chicken thighs (boneless)', '4 oz raw', 160, 21, 8, 0, 75, 'costco'],
-  ['Chicken nuggets (frozen)', '5 pieces', 230, 13, 14, 13, 90, 'costco'],
-  ['Egg', '1 large', 70, 6, 5, 0, 30, 'costco'],
-  ['Ground beef 85/15', '4 oz raw', 240, 21, 17, 0, 140, 'costco'],
-  ['Hamburger bun', '1 bun', 120, 4, 2, 22, 35, 'publix'],
-  ['White rice', '1 cup cooked', 205, 4, 0.4, 45, 20, 'costco'],
-  ['Pasta', '2 oz dry', 200, 7, 1, 42, 25, 'publix'],
-  ['Bread', '1 slice', 80, 4, 1, 15, 15, 'publix'],
-  ['Bagel', '1 bagel', 270, 10, 1.5, 53, 75, 'publix'],
-  ['Flour tortilla', '1 large', 210, 5, 5, 36, 30, 'publix'],
-  ['Potato', '1 medium', 160, 4, 0, 37, 50, 'publix'],
-  ['Fries (frozen)', '3 oz', 130, 2, 5, 20, 30, 'costco'],
-  ['Milk 2%', '1 cup', 120, 8, 5, 12, 30, 'costco'],
-  ['Peanut butter', '2 tbsp', 190, 7, 16, 7, 20, 'costco'],
-  ['Protein bar', '1 bar', 200, 20, 7, 22, 150, 'costco'],
-  ['Granola bar', '1 bar', 190, 4, 7, 29, 50, 'costco'],
-  ['Broccoli', '1 cup', 30, 2.5, 0.3, 6, 50, 'publix'],
-  ['Side salad', '2 cups greens', 20, 1.5, 0, 4, 75, 'publix'],
-  ['Apple', '1 medium', 95, 0.5, 0.3, 25, 70, 'publix'],
-  ['Green grapes', '1 cup', 105, 1, 0.2, 27, 90, 'publix'],
+  ['Chicken breast', '4 oz raw', 120, 26, 1.5, 0, 75, 'costco'],
+  ['Chicken thighs (boneless)', '4 oz raw', 160, 21, 8, 0, 82, 'costco'],
+  ['Chicken nuggets (frozen)', '5 pieces', 230, 13, 14, 13, 85, 'publix'],
+  ['Egg', '1 large', 70, 6, 5, 0, 15, 'costco'],
+  ['Ground beef 85/15', '4 oz raw', 240, 21, 17, 0, 139, 'costco'],
+  ['Hamburger bun', '1 bun', 120, 4, 2, 22, 29, 'publix'],
+  ['White rice', '1 cup cooked', 205, 4, 0.4, 45, 13, 'publix'],
+  ['Pasta', '2 oz dry', 200, 7, 1, 42, 16, 'publix'],
+  ['Bread', '1 slice', 80, 4, 1, 15, 14, 'publix'],
+  ['Bagel', '1 bagel', 270, 10, 1.5, 53, 62, 'costco'],
+  ['Flour tortilla', '1 large', 210, 5, 5, 36, 19, 'costco'],
+  ['Potato', '1 medium', 160, 4, 0, 37, 31, 'costco'],
+  ['Fries (frozen)', '3 oz', 130, 2, 5, 20, 24, 'costco'],
+  ['Milk 2%', '1 cup', 120, 8, 5, 12, 18, 'costco'],
+  ['Peanut butter', '2 tbsp', 190, 7, 16, 7, 14, 'publix'],
+  ['Protein bar', '1 bar', 200, 20, 7, 22, 115, 'costco'],
+  ['Granola bar', '1 bar', 190, 4, 7, 29, 31, 'costco'],
+  ['Broccoli', '1 cup', 30, 2.5, 0.3, 6, 63, 'publix'],
+  ['Side salad', '2 cups greens', 20, 1.5, 0, 4, 83, 'costco'],
+  ['Apple', '1 medium', 95, 0.5, 0.3, 25, 55, 'costco'],
+  ['Green grapes', '1 cup', 105, 1, 0.2, 27, 78, 'costco'],
   [SCHOOL, '1 tray', 650, 30, 22, 82, 325, 'publix'],
-  ['Precooked bacon', '2 strips', 70, 5, 5.5, 0, 70, 'publix'],
-  ['Bacon crumbles', '2 tbsp', 50, 6, 3, 0, 35, 'costco'],
-  ['White cheddar', '1 slice', 80, 5, 6.5, 0, 35, 'publix'],
-  ['Shredded Mexican cheese', '1/4 cup', 110, 6, 9, 1, 30, 'costco'],
+  ['Precooked bacon', '2 strips', 70, 5, 5.5, 0, 75, 'costco'],
+  ['Bacon crumbles', '2 tbsp', 50, 6, 3, 0, 22, 'costco'],
+  ['White cheddar', '1 slice', 80, 5, 6.5, 0, 30, 'costco'],
+  ['Shredded Mexican cheese', '1/4 cup', 110, 6, 9, 1, 17, 'costco'],
   [FAMILY, '1 plate', 800, 40, 32, 88, 0, 'publix'],
 ]
 
@@ -362,20 +363,116 @@ food.post('/log-to-money', async (c) => {
   return c.json({ amountCents: n })
 })
 
+// ---- grocery list: packages to buy, leftovers carried over ----
+const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10)
+const mondayOf = (d: string) => addDays(d, -((new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7))
+const isMonday = (d: string) => (mondayOf(d) === d ? d : bad('from must be a Monday.'))
+type Shop = { id: number; name: string; serving: string; store: Store; pinned: number; packCents: number | null; priceCents: number }
+
+async function groceries(db: D1Database, u: string, from: string) {
+  const to = addDays(from, 6)
+  const [plan, buyRows, foods, school] = await db.batch([
+    // school lunch, family dinner and eating out are never on the shopping list
+    db.prepare(`select p.date, p.food_id as id, sum(p.servings) as n from plan_items p join foods f on f.id = p.food_id
+      where p.user_id = ?1 and p.date between min(?2, coalesce((select min(list_from) from grocery_buys where user_id = ?1), ?2)) and ?3
+      and f.name not in (?4, ?5) and coalesce(p.recipe, '') not like 'out:%' group by p.date, p.food_id`).bind(u, from, to, SCHOOL, FAMILY),
+    db.prepare('select food_id as id, list_from as "from", servings, out from grocery_buys where user_id = ? and list_from <= ?').bind(u, from),
+    db.prepare('select id, name, serving, store, store_pinned as pinned, pack_cents as packCents, price_cents as priceCents from foods where user_id = ?').bind(u),
+    db.prepare(`select coalesce(sum(cast(round(${PRICE_AT} * p.servings) as integer)), 0) as n from plan_items p join foods f on f.id = p.food_id
+      where p.user_id = ? and p.date between ? and ? and f.name = ?`).bind(u, from, to, SCHOOL),
+  ])
+  const needs = new Map<string, number>() // "food week" -> servings
+  for (const r of plan.results as { date: string; id: number; n: number }[]) {
+    const k = `${r.id} ${mondayOf(r.date)}`
+    needs.set(k, (needs.get(k) ?? 0) + r.n)
+  }
+  const list = (foods.results as Shop[]).flatMap((f) => {
+    const need = needs.get(`${f.id} ${from}`) ?? 0
+    if (!need) return []
+    const known = PACKS[f.name], buys = (buyRows.results as (BuyRow & { id: number })[]).filter((r) => r.id === f.id)
+    const store: Store = known && !f.pinned ? cheaper(f.name, need) : f.store
+    const pack = known ? { ...known[store], cents: f.packCents ?? known[store].cents } : null
+    const size = pack?.servings ?? 1
+    const left = leftAt(from, buys, (w) => needs.get(`${f.id} ${w}`) ?? 0, known?.keeps ?? 30)
+    const bought = buys.find((r) => r.from === from)?.servings ?? 0
+    const short = need - left - bought
+    const packs = Math.max(0, Math.ceil(short / size - 1e-6))
+    return [{ f, need, known, store, pack, size, left, bought, packs }]
+  })
+  return { list, schoolCents: (school.results[0] as { n: number }).n }
+}
+
 food.get('/grocery', async (c) => {
-  const u = c.get('userId'), from = date(c.req.query('from'), 'from'), to = date(c.req.query('to'), 'to')
-  const days = (Date.parse(to) - Date.parse(from)) / 864e5 + 1
-  if (days < 1 || days > 31) bad('Range must be 1-31 days, with to on or after from.')
-  const { results } = await c.env.DB.prepare(`select foodId, name, serving, store, round(sum(servings), 2) as servings, sum(c) as costCents, sum(case when paid_by = 'me' then c else 0 end) as myCostCents,
-      max(coalesce(recipe, '') like 'out:%') as eatOut,
-      exists (select 1 from grocery_checks g where g.user_id = ?1 and g.list_from = ?2 and g.food_id = foodId) as checked from (
-      select f.id as foodId, f.name, f.serving, f.store, p.servings, p.paid_by, p.recipe, cast(round(${PRICE_AT} * p.servings) as integer) as c
-      from plan_items p join foods f on f.id = p.food_id where p.user_id = ?1 and p.date between ?2 and ?3)
-    group by foodId order by name collate nocase`).bind(u, from, to).all<{ name: string; costCents: number; myCostCents: number; checked: number; eatOut: number }>()
-  const sum = (k: 'costCents' | 'myCostCents') => results.reduce((a, r) => a + r[k], 0)
-  // school lunch, family dinner and eating out count toward cost but aren't on the shopping list
-  const shop = results.filter((r) => r.name !== SCHOOL && r.name !== FAMILY && !r.eatOut)
-  return c.json({ from, to, items: shop.map((r) => ({ ...r, eatOut: undefined, checked: !!r.checked })), totals: { costCents: sum('costCents'), myCostCents: sum('myCostCents') } })
+  const from = isMonday(date(c.req.query('from'), 'from'))
+  const { list, schoolCents } = await groceries(c.env.DB, c.get('userId'), from)
+  const items = list.filter((x) => x.packs || x.bought).map(({ f, need, known, store, pack, size, left, bought, packs }) => {
+    const checked = !packs
+    const n = checked ? Math.max(1, Math.round(bought / size)) : packs
+    const other: Store = store === 'costco' ? 'publix' : 'costco'
+    const missing = Math.max(0, need - left)
+    return {
+      foodId: f.id, name: known?.name ?? f.name, food: f.name, store, checked, packs: n,
+      pack: pack && { unit: pack.unit, units: pack.units, size: pack.size, cents: pack.cents },
+      serving: f.serving, servings: Math.round(need * 100) / 100,
+      costCents: pack ? n * pack.cents : Math.round((checked ? bought : missing) * f.priceCents),
+      other: known && !checked ? { store: other, costCents: Math.max(1, Math.ceil(missing / known[other].servings - 1e-6)) * known[other].cents } : null,
+    }
+  })
+  return c.json({
+    from, to: addDays(from, 6),
+    items: items.sort((a, b) => a.name.localeCompare(b.name)),
+    have: list.filter((x) => !x.packs && !x.bought).map((x) => ({ foodId: x.f.id, name: x.known?.name ?? x.f.name, left: x.left, serving: x.f.serving })),
+    totals: { costCents: items.reduce((a, i) => a + i.costCents, 0), schoolCents },
+  })
+})
+
+const ownFood = async (db: D1Database, u: string, v: unknown) =>
+  (Number.isInteger(v) && (await db.prepare('select id, name from foods where id = ? and user_id = ?').bind(v, u).first<{ id: number; name: string }>())) || bad('Pick a valid food.')
+
+food.put('/grocery/check', async (c) => {
+  const db = c.env.DB, u = c.get('userId'), b = await json(c), from = isMonday(date(b.from, 'from'))
+  if (typeof b.checked !== 'boolean') bad('checked must be true or false.')
+  const f = await ownFood(db, u, b.foodId)
+  if (!b.checked) await db.prepare('update grocery_buys set servings = 0 where user_id = ? and food_id = ? and list_from = ?').bind(u, f.id, from).run()
+  else {
+    const x = (await groceries(db, u, from)).list.find((i) => i.f.id === f.id)
+    // the amount is worked out here; ticking twice adds nothing
+    if (x?.packs) await db.prepare(`insert into grocery_buys (user_id, food_id, list_from, servings) values (?, ?, ?, ?)
+      on conflict (user_id, food_id, list_from) do update set servings = excluded.servings`).bind(u, f.id, from, x.bought + x.packs * x.size).run()
+  }
+  return c.body(null, 204)
+})
+
+food.put('/grocery/out', async (c) => {
+  const db = c.env.DB, u = c.get('userId'), b = await json(c), from = isMonday(date(b.from, 'from'))
+  if (typeof b.out !== 'boolean') bad('out must be true or false.')
+  const f = await ownFood(db, u, b.foodId)
+  await db.prepare(`insert into grocery_buys (user_id, food_id, list_from, out) values (?, ?, ?, ?)
+    on conflict (user_id, food_id, list_from) do update set out = excluded.out`).bind(u, f.id, from, b.out ? 1 : 0).run()
+  return c.body(null, 204)
+})
+
+const store = (v: unknown): Store => (v === 'costco' || v === 'publix' ? v : bad('store must be costco or publix.'))
+/** Saves a food's store and package price, and what one serving costs from `from` on. */
+const setShop = (db: D1Database, u: string, fid: number, s: Store, packCents: number | null, serving: number, from: string) => db.batch([
+  db.prepare('update foods set store = ?, store_pinned = 1, pack_cents = ?, price_cents = ? where id = ? and user_id = ?').bind(s, packCents, serving, fid, u),
+  db.prepare('insert into food_prices (user_id, food_id, price_cents, date) values (?, ?, ?, ?) on conflict (food_id, date) do update set price_cents = excluded.price_cents').bind(u, fid, serving, from),
+])
+
+food.put('/grocery/store', async (c) => {
+  const db = c.env.DB, u = c.get('userId'), b = await json(c), from = isMonday(date(b.from, 'from')), s = store(b.store)
+  const f = await ownFood(db, u, b.foodId), known = PACKS[f.name]
+  if (known) await setShop(db, u, f.id, s, null, Math.round(known[s].cents / known[s].servings), from)
+  else await db.prepare('update foods set store = ?, store_pinned = 1 where id = ? and user_id = ?').bind(s, f.id, u).run()
+  return c.body(null, 204)
+})
+
+food.put('/grocery/price', async (c) => {
+  const db = c.env.DB, u = c.get('userId'), b = await json(c), from = isMonday(date(b.from, 'from')), s = store(b.store)
+  const cents = num(b.packCents, 1, 100000, 'Price', true), f = await ownFood(db, u, b.foodId)
+  const known = PACKS[f.name] ?? bad('That food has no package. Change its price per serving instead.')
+  await setShop(db, u, f.id, s, cents, Math.round(cents / known[s].servings), from)
+  return c.body(null, 204)
 })
 
 // ---- recipes + auto plan ----
@@ -423,14 +520,6 @@ food.post('/plan-week', async (c) => {
     ...(items.length ? [db.prepare(`insert into plan_items (user_id, date, meal, food_id, servings, paid_by, recipe) select ?, v.* from (values ${values}) v`).bind(u)] : []),
   ])
   return c.json({ days: (Date.parse(we) - Date.parse(from)) / 864e5 + 1, items: items.length }, 201)
-})
-
-food.put('/grocery/check', async (c) => {
-  const u = c.get('userId'), b = await json(c), from = date(b.from, 'from')
-  if (typeof b.checked !== 'boolean') bad('checked must be true or false.')
-  if (!Number.isInteger(b.foodId) || !(await c.env.DB.prepare('select 1 from foods where id = ? and user_id = ?').bind(b.foodId, u).first())) bad('Pick a valid food.')
-  await c.env.DB.prepare(b.checked ? 'insert or ignore into grocery_checks (user_id, list_from, food_id) values (?, ?, ?)' : 'delete from grocery_checks where user_id = ? and list_from = ? and food_id = ?').bind(u, from, b.foodId).run()
-  return c.body(null, 204)
 })
 
 export default food
