@@ -1,83 +1,111 @@
-import { useCallback, useEffect, useState } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
-import { api, money, useRefreshOnFocus } from '@/lib/api'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
+import { addDays, api, cached, monday, money, today, useRefreshOnFocus } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Alert, Bar, More, Segmented, Sheet, Tick } from '@/components/ui/kit'
 import { cn } from '@/lib/utils'
 import FoodLibrary from './FoodLibrary'
 import Groceries from './Groceries'
-import MealCard from './MealCard'
+import MealSheet from './MealSheet'
+import UsualsSheet from './UsualsSheet'
 import { r, type Day, type Food, type Meal, type Recipe } from './types'
 
-const today = () => new Date().toLocaleDateString('en-CA')
-const addDays = (d: string, n: number) => {
-  const x = new Date(d + 'T00:00:00')
-  x.setDate(x.getDate() + n)
-  return x.toLocaleDateString('en-CA')
-}
 const MEALS: [Meal, string][] = [
   ['breakfast', 'Breakfast'],
-  ['lunch', 'Lunch (school)'],
+  ['lunch', 'Lunch'],
   ['snack', 'After-school snack'],
-  ['dinner', 'Dinner (family)'],
+  ['dinner', 'Dinner'],
   ['late', 'Late snack'],
 ]
+const dayPath = (d: string) => `/api/food/day?date=${d}`
+const n = (x: number) => r(x).toLocaleString('en-US')
 
-export default function FoodTab() {
-  const [date, setDate] = useState(today())
-  const [day, setDay] = useState<Day | null>(null)
-  const [foods, setFoods] = useState<Food[]>([])
+export default function FoodTab({ initialMeal = null }: { initialMeal?: Meal | null }) {
+  const [view, setView] = useState<'meals' | 'groceries'>('meals')
+  const [date, setDate] = useState(today)
+  const [day, setDay] = useState(() => cached<Day>(dayPath(today())))
+  const [foods, setFoods] = useState(() => cached<Food[]>('/api/food/foods') ?? [])
+  const [recipes, setRecipes] = useState(() => cached<Recipe[]>('/api/food/recipes') ?? [])
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
-  const [open, setOpen] = useState(false)
-  const [recipes, setRecipes] = useState<Recipe[]>([])
-  const [plan, setPlan] = useState<{ msg: string; confirm: boolean }>({ msg: '', confirm: false })
-  const [view, setView] = useState<'plan' | 'groceries'>('plan')
+  const [openMeal, setOpenMeal] = useState<Meal | null>(initialMeal)
+  const [usuals, setUsuals] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [school, setSchool] = useState(() => localStorage.getItem('stacked.school') !== '0')
+  // only the newest request for the day being viewed may update the screen
+  const viewing = useRef(date)
+  const seq = useRef(0)
 
   const refresh = useCallback(async () => {
+    const req = ++seq.current
     try {
-      const [d, f] = await Promise.all([api<Day>(`/api/food/day?date=${date}`), api<Food[]>('/api/food/foods')])
+      const [d, f] = await Promise.all([api<Day>(dayPath(viewing.current)), api<Food[]>('/api/food/foods')])
+      if (req !== seq.current) return
       setDay(d)
       setFoods(f)
       setError('')
     } catch (e) {
-      setError((e as Error).message)
+      if (req === seq.current) setError((e as Error).message)
     }
-  }, [date])
+  }, [])
 
   useEffect(() => {
     refresh()
-  }, [refresh])
-  useEffect(() => {
     api<Recipe[]>('/api/food/recipes').then(setRecipes, () => {})
-  }, [])
+  }, [refresh])
   useRefreshOnFocus(refresh)
 
   function go(d: string) {
+    viewing.current = d
     setDate(d)
+    setDay(cached<Day>(dayPath(d)))
+    setError('')
     setNote('')
-    setPlan({ msg: '', confirm: false })
+    refresh()
   }
 
-  // week = Monday of the viewed date; 409 means it already has meals, so ask before replacing
-  async function autoPlan(replace: boolean) {
-    const dow = new Date(date + 'T00:00:00').getDay()
-    const weekStart = addDays(date, dow === 0 ? -6 : 1 - dow)
+  async function setEaten(meal: Meal, eaten: boolean) {
+    const at = date
+    const mark = (v: boolean) => setDay((x) => (x && x.date === at ? { ...x, meals: x.meals.map((m) => (m.meal === meal ? { ...m, eaten: v } : m)) } : x))
+    seq.current++ // drop any in-flight read that predates this tick
+    mark(eaten)
+    setError('')
     try {
-      const res = await fetch('/api/food/plan-week', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ weekStart, replace }) })
-      if (res.status === 409) return setPlan({ msg: '', confirm: true })
-      if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `Request failed (${res.status})`)
-      setPlan({ msg: `Planned 7 days — about ${day?.targets.cal.toLocaleString('en-US')} cal and ${day?.targets.protein} g protein a day`, confirm: false })
+      await api('/api/food/eaten', { method: 'PUT', body: { date: at, meal, eaten } })
       await refresh()
     } catch (e) {
-      setPlan({ msg: (e as Error).message, confirm: false })
+      mark(!eaten)
+      setError((e as Error).message)
+    }
+  }
+
+  // plans the week of the viewed day; 409 means future days already have meals, so ask before replacing
+  async function planWeek(replace: boolean) {
+    setBusy(true)
+    setNote('')
+    try {
+      const res = await fetch('/api/food/plan-week', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ weekStart: monday(date), today: today(), replace, school }) })
+      if (res.status === 409) return setConfirm(true)
+      if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `Request failed (${res.status})`)
+      setConfirm(false)
+      setNote('Your week is planned.')
+      window.scrollTo(0, 0)
+      await refresh()
+    } catch (e) {
+      setConfirm(false)
+      setNote((e as Error).message)
+      window.scrollTo(0, 0)
+    } finally {
+      setBusy(false)
     }
   }
 
   async function logToMoney() {
     try {
       const { amountCents } = await api<{ amountCents: number }>('/api/food/log-to-money', { method: 'POST', body: { date } })
-      setNote(`Added ${money(amountCents)} to Money as Food`)
+      setNote(`Added ${money(amountCents)} to Money as Food.`)
       await refresh()
     } catch (e) {
       setNote((e as Error).message)
@@ -94,98 +122,146 @@ export default function FoodTab() {
     }
   }
 
-  // ponytail: shows stale day while loading a new date; fine on a fast same-origin API
-  if (!day) return <p className="text-sm text-muted-foreground">{error || 'Loading…'}</p>
+  const schoolBox = (
+    <label className="flex min-h-11 cursor-pointer items-center gap-3">
+      <input
+        type="checkbox"
+        className="size-6 shrink-0 accent-primary"
+        checked={school}
+        onChange={(e) => {
+          setSchool(e.target.checked)
+          localStorage.setItem('stacked.school', e.target.checked ? '1' : '0')
+        }}
+      />
+      School this week
+    </label>
+  )
 
-  const t = day.targets
-  const tot = day.totals
   const label = date === today() ? 'Today' : new Date(date + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
-  const bars: [string, number, number, string, boolean][] = [
-    ['Calories', tot.cal, t.cal, 'cal', false],
-    ['Protein', tot.protein, t.protein, 'g', true],
-    ['Carbs', tot.carbs, t.carbs, 'g', false],
-    ['Fat', tot.fat, t.fat, 'g', false],
-  ]
+
+  function meals(day: Day) {
+    const planned = day.meals.length > 0
+    const eatenMeals = new Set(day.meals.filter((m) => m.eaten).map((m) => m.meal))
+    const ate = (k: 'cal' | 'protein' | 'fat' | 'carbs') => day.items.filter((i) => eatenMeals.has(i.meal)).reduce((a, i) => a + i[k], 0)
+    const t = day.targets, tot = day.totals
+
+    const rows = MEALS.map(([meal, title]) => {
+      const m = day.meals.find((x) => x.meal === meal)
+      if (!m) {
+        return (
+          <button key={meal} type="button" onClick={() => setOpenMeal(meal)} className="flex min-h-12 items-center gap-2 border-t py-1 text-left text-muted-foreground first:border-t-0">
+            <span className="grid size-11 shrink-0 place-items-center"><Plus className="size-5" aria-hidden /></span>
+            Add {title.toLowerCase()}
+          </button>
+        )
+      }
+      return (
+        <div key={meal} className="flex items-center gap-2 border-t py-2 first:border-t-0">
+          <Tick checked={m.eaten} label={`Ate ${m.name}`} onChange={(v) => setEaten(meal, v)} />
+          <button type="button" onClick={() => setOpenMeal(meal)} className={cn('min-h-11 min-w-0 flex-1 text-left', m.eaten && 'text-muted-foreground')}>
+            <span className="block text-xs text-muted-foreground">{title}{m.eaten && ', eaten'}</span>
+            <span className="block text-base font-medium">{m.name}</span>
+            <span className="block text-sm text-muted-foreground tabular-nums">{n(m.cal)} cal, {n(m.protein)} g protein</span>
+          </button>
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        </div>
+      )
+    })
+
+    return (
+      <>
+        {planned ? (
+          <>
+            <Card className="gap-3 p-4">
+              <div className="grid gap-1">
+                <p className="tabular-nums"><span className="text-2xl font-semibold tracking-tight">{n(ate('cal'))}</span> of {n(t.cal)} cal eaten</p>
+                <Bar value={ate('cal')} max={t.cal} label="Calories eaten" />
+              </div>
+              <div className="grid gap-1">
+                <p className="tabular-nums"><span className="text-2xl font-semibold tracking-tight">{n(ate('protein'))}</span> of {n(t.protein)} g protein</p>
+                <Bar value={ate('protein')} max={t.protein} label="Protein eaten" />
+              </div>
+              <details>
+                <summary className="flex min-h-11 cursor-pointer items-center text-muted-foreground underline underline-offset-4">Carbs, fat and cost</summary>
+                <div className="grid gap-1 tabular-nums">
+                  <p>Carbs eaten: {n(ate('carbs'))} of {n(t.carbs)} g</p>
+                  <p>Fat eaten: {n(ate('fat'))} of {n(t.fat)} g</p>
+                  <p>Planned: {n(tot.cal)} cal, {n(tot.protein)} g protein, {n(tot.carbs)} g carbs, {n(tot.fat)} g fat</p>
+                  <p>Day cost {money(tot.costCents)}, you paid {money(tot.myCostCents)}</p>
+                </div>
+              </details>
+            </Card>
+            <Card className="gap-0 px-3 py-1">{rows}</Card>
+          </>
+        ) : (
+          <Card className="gap-3 p-4">
+            <h2 className="text-xl font-semibold tracking-tight">Plan your week</h2>
+            <p className="text-muted-foreground">Fills your meals with easy food you already like.</p>
+            {schoolBox}
+            <Button className="h-12 text-base" disabled={busy} onClick={() => planWeek(false)}>Plan my week</Button>
+            <Button variant="ghost" className="h-11" onClick={() => setUsuals(true)}>Choose my usual meals</Button>
+            <Button variant="ghost" className="h-11 text-muted-foreground" onClick={copyYesterday}>Copy yesterday</Button>
+          </Card>
+        )}
+
+        {tot.unloggedMyCostCents > 0 && (
+          <Button variant="outline" className="h-11" onClick={logToMoney}>Add my {money(tot.unloggedMyCostCents)} to Money</Button>
+        )}
+
+        {!planned && <More title="Add one meal"><div className="grid">{rows}</div></More>}
+        <More title="Plan and usual meals">
+          {planned && (
+            <>
+              {schoolBox}
+              <Button variant="outline" className="h-11" disabled={busy} onClick={() => planWeek(false)}>Re-plan the rest of the week</Button>
+            </>
+          )}
+          <Button variant="outline" className="h-11" onClick={() => setUsuals(true)}>Choose my usual meals</Button>
+        </More>
+        <More title="Goal, targets and foods">
+          <FoodLibrary foods={foods} targets={t} onChange={refresh} />
+        </More>
+      </>
+    )
+  }
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
-        {([['plan', 'Plan'], ['groceries', 'Groceries']] as const).map(([v, l]) => (
-          <button
-            key={v}
-            type="button"
-            aria-pressed={view === v}
-            onClick={() => setView(v)}
-            className={cn('h-11 rounded-md text-sm font-medium', view === v ? 'bg-background text-foreground shadow' : 'text-muted-foreground')}
-          >
-            {l}
-          </button>
-        ))}
-      </div>
-      {view === 'groceries' ? <Groceries /> : <>
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-
-      <div className="flex items-center gap-1">
-        <Button variant="ghost" className="size-11" aria-label="Previous day" onClick={() => go(addDays(date, -1))}><ChevronLeft /></Button>
-        <p className="flex-1 text-center font-medium">{label}</p>
-        <Button variant="ghost" className="size-11" aria-label="Next day" onClick={() => go(addDays(date, 1))}><ChevronRight /></Button>
-        {date !== today() && <Button variant="outline" className="h-11" onClick={() => go(today())}>Today</Button>}
-      </div>
-
-      <div className="grid gap-2">
-        {plan.confirm ? (
-          <div className="grid gap-2 rounded-lg border p-3">
-            <p className="text-sm font-medium">Replace this week&apos;s plan?</p>
-            <div className="grid grid-cols-2 gap-2">
-              <Button className="h-11" onClick={() => autoPlan(true)}>Replace</Button>
-              <Button variant="outline" className="h-11" onClick={() => setPlan({ msg: '', confirm: false })}>Keep it</Button>
-            </div>
+      <Segmented label="Food view" options={[['meals', 'Meals'], ['groceries', 'Groceries']] as const} value={view} onChange={setView} />
+      {view === 'groceries' ? <Groceries onPlan={() => setView('meals')} /> : (
+        <>
+          <div className="flex items-center gap-1">
+            <Button variant="ghost" className="size-11" aria-label="Previous day" onClick={() => go(addDays(date, -1))}><ChevronLeft /></Button>
+            <p className="flex-1 text-center font-medium">{label}</p>
+            <Button variant="ghost" className="size-11" aria-label="Next day" onClick={() => go(addDays(date, 1))}><ChevronRight /></Button>
+            {date !== today() && <Button variant="outline" className="h-11" onClick={() => go(today())}>Today</Button>}
           </div>
-        ) : (
-          <Button variant="outline" className="h-11" onClick={() => autoPlan(false)}>Auto-plan this week</Button>
-        )}
-        {plan.msg && <p role="status" className="text-sm text-muted-foreground">{plan.msg}</p>}
-      </div>
-
-      <Card className="gap-3 p-4">
-        {bars.map(([name, val, target, unit, main]) => (
-          <div key={name} className="grid gap-1">
-            <div className="flex justify-between text-sm">
-              <span className={cn(!main && 'text-muted-foreground')}>{name}</span>
-              <span>{r(val)} / {r(target)} {unit}</span>
-            </div>
-            <div className="h-2 rounded-full bg-muted">
-              <div
-                className={cn('h-2 rounded-full', main ? 'bg-primary' : 'bg-muted-foreground/50')}
-                style={{ width: `${target > 0 ? Math.min(100, (val / target) * 100) : 0}%` }}
-              />
-            </div>
-          </div>
-        ))}
-        {tot.protein < t.protein && <p className="text-sm">Protein left: {r(t.protein - tot.protein)} g</p>}
-      </Card>
-
-      {MEALS.map(([meal, title]) => (
-        <MealCard key={meal} meal={meal} title={title} date={date} items={day.items.filter((i) => i.meal === meal)} foods={foods} recipes={recipes} onChange={refresh} />
-      ))}
-
-      <Card className="gap-2 p-4">
-        <p className="font-medium">Day cost {money(tot.costCents)} · You paid {money(tot.myCostCents)}</p>
-        {tot.unloggedMyCostCents > 0 && (
-          <Button className="h-11" onClick={logToMoney}>Add my {money(tot.unloggedMyCostCents)} to Money</Button>
-        )}
-        {day.items.length === 0 && <Button variant="outline" className="h-11" onClick={copyYesterday}>Copy yesterday</Button>}
-        {note && <p role="status" className="text-sm text-muted-foreground">{note}</p>}
-      </Card>
-
-      <Card className="p-4">
-        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex h-11 items-center justify-between font-medium">
-          Foods &amp; targets
-          <ChevronDown className={cn('transition-transform', open && 'rotate-180')} />
-        </button>
-        {open && <FoodLibrary foods={foods} targets={t} onChange={refresh} />}
-      </Card>
-      </>}
+          <Alert>{error}</Alert>
+          {note && <p role="status" className="text-sm text-muted-foreground">{note}</p>}
+          {day ? meals(day) : !error && <p className="text-sm text-muted-foreground">Loading…</p>}
+        </>
+      )}
+      {openMeal && day && (
+        <MealSheet
+          meal={openMeal}
+          title={MEALS.find(([m]) => m === openMeal)![1]}
+          day={day}
+          foods={foods}
+          recipes={recipes}
+          error={error}
+          onEaten={(v) => setEaten(openMeal, v)}
+          onChange={refresh}
+          onClose={() => setOpenMeal(null)}
+        />
+      )}
+      {usuals && <UsualsSheet recipes={recipes} onClose={() => setUsuals(false)} onPlan={() => { setUsuals(false); planWeek(false) }} />}
+      {confirm && (
+        <Sheet title="Replace this week's plan?" onClose={() => setConfirm(false)}>
+          <p className="text-sm text-muted-foreground">Meals you already ate or added to Money stay.</p>
+          <Button className="h-12" disabled={busy} onClick={() => planWeek(true)}>Replace</Button>
+          <Button variant="outline" className="h-11" onClick={() => setConfirm(false)}>Keep it</Button>
+        </Sheet>
+      )}
     </div>
   )
 }

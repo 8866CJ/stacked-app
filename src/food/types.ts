@@ -29,11 +29,16 @@ export type Recipe = {
   protein: number
 }
 export type Targets = { cal: number; protein: number; fat: number; carbs: number }
+export type MealSummary = { meal: Meal; title: string; name: string; recipe: string | null; cal: number; protein: number; eaten: boolean }
+export type EatOut = { id: string; place: string; name: string; cal: number; protein: number; fat: number; carbs: number }
 export type Day = {
   date: string
   targets: Targets
   items: Item[]
   totals: { cal: number; protein: number; fat: number; carbs: number; costCents: number; myCostCents: number; unloggedMyCostCents: number }
+  meals: MealSummary[]
+  eaten: Targets
+  dinnerIdea: string | null
 }
 
 export const select =

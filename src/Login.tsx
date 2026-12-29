@@ -23,16 +23,21 @@ export default function Login() {
     const password = String(f.get('password'))
     setBusy(true)
     setError('')
-    const { error } = signupOpen
-      ? await authClient.signUp.email({ email, password, name: String(f.get('name')) })
-      : await authClient.signIn.email({ email, password })
-    setBusy(false)
-    if (error) setError(error.message ?? 'Something went wrong.')
+    try {
+      const { error } = signupOpen
+        ? await authClient.signUp.email({ email, password, name: String(f.get('name')) })
+        : await authClient.signIn.email({ email, password })
+      if (error) setError(error.message ?? 'Something went wrong.')
+    } catch {
+      setError("Can't reach the server. Check your connection.")
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-6 p-6">
-      <div>
+      <div className="text-center">
         <h1 className="text-3xl font-bold tracking-tight">Stacked</h1>
         <p className="text-muted-foreground">
           {signupOpen ? 'Create your account. Sign-up locks after this.' : 'Log in to continue.'}
@@ -42,16 +47,17 @@ export default function Login() {
         {signupOpen && (
           <div className="grid gap-2">
             <Label htmlFor="name">Name</Label>
-            <Input id="name" name="name" autoComplete="name" required />
+            <Input className="h-11" id="name" name="name" autoComplete="name" required />
           </div>
         )}
         <div className="grid gap-2">
           <Label htmlFor="email">Email</Label>
-          <Input id="email" name="email" type="email" autoComplete="email" required />
+          <Input className="h-11" id="email" name="email" type="email" autoComplete="email" required />
         </div>
         <div className="grid gap-2">
           <Label htmlFor="password">Password</Label>
           <Input
+            className="h-11"
             id="password"
             name="password"
             type="password"
@@ -65,7 +71,7 @@ export default function Login() {
             {error}
           </p>
         )}
-        <Button type="submit" size="lg" disabled={busy}>
+        <Button type="submit" className="h-11 text-base" disabled={busy}>
           {busy ? 'Please wait…' : signupOpen ? 'Create account' : 'Log in'}
         </Button>
       </form>

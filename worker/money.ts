@@ -118,7 +118,7 @@ const spentBetween = async (db: D1Database, u: string, from: string, toExclusive
 const carryFor = async (db: D1Database, u: string, week: string, s: BudgetSettings | null) =>
   s ? carryInto(week, s, await spentBetween(db, u, s.anchorWeek, week)) : 0
 
-const summary = async (db: D1Database, u: string, today: string) => {
+export const summary = async (db: D1Database, u: string, today: string) => {
   const week = weekStart(today), next = addDays(week, 7), first = addDays(week, -49)
   const s = await getSettings(db, u)
   const carry = await carryFor(db, u, week, s)

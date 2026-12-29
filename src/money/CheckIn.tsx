@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { api, money, useRefreshOnFocus } from '@/lib/api'
+import { api, cached, money, today, useRefreshOnFocus } from '@/lib/api'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Alert, More } from '@/components/ui/kit'
 
 type Last = { id: number; date: string; paycheckCents: number; balanceCents: number } | null
 type Result = {
@@ -14,7 +14,6 @@ type Result = {
   firstCheckin: boolean
 }
 
-const today = () => new Date().toLocaleDateString('en-CA')
 const short = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 // "", "12.5", "$1,200", "-5" -> cents; null if invalid. Blank is allowed only when `blank` is given.
 const parse = (input: string, blank: number | null) => {
@@ -24,12 +23,14 @@ const parse = (input: string, blank: number | null) => {
 }
 
 export default function CheckIn({ onChange }: { onChange: () => Promise<void> }) {
-  const [last, setLast] = useState<Last>(null)
+  // undefined = not loaded yet, null = never checked in
+  const [last, setLast] = useState<Last | undefined>(() => cached<Last>('/api/money/checkins/last') ?? undefined)
   const [paycheck, setPaycheck] = useState('')
   const [balance, setBalance] = useState('')
-  const [result, setResult] = useState<{ r: Result; prevDate: string | null } | null>(null)
+  const [result, setResult] = useState<{ r: Result; prevDate: string | null } | null>() // null = undone, keeps the section open
   const [error, setError] = useState('')
   const [armed, setArmed] = useState(false)
+  const [busy, setBusy] = useState(false)
 
   const load = useCallback(() => api<Last>('/api/money/checkins/last').then(setLast).catch(() => {}), [])
   useEffect(() => {
@@ -48,6 +49,7 @@ export default function CheckIn({ onChange }: { onChange: () => Promise<void> })
     if (paycheckCents === null || paycheckCents < 0) return setError('Enter the paycheck as a dollar amount, or leave it blank.')
     if (balanceCents === null) return setError('Enter your current balance (0 is fine).')
     setError('')
+    setBusy(true)
     try {
       const r = await api<Result>('/api/money/checkins', { method: 'POST', body: { date: today(), paycheckCents, balanceCents } })
       setResult({ r, prevDate: last?.date ?? null })
@@ -57,6 +59,8 @@ export default function CheckIn({ onChange }: { onChange: () => Promise<void> })
       await Promise.all([load(), onChange()])
     } catch (err) {
       setError((err as Error).message)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -72,26 +76,23 @@ export default function CheckIn({ onChange }: { onChange: () => Promise<void> })
   }
 
   const r = result?.r
+  const due = last === null || (!!last && Date.parse(today()) - Date.parse(last.date) >= 14 * 86400000)
   return (
-    <Card className="p-4">
+    <More title={due ? 'Payday check-in is due' : 'Payday check-in'} open={!!result}>
       <form onSubmit={submit} className="grid gap-3">
-        <h2 className="font-medium">Payday check-in</h2>
         <label className="grid gap-1 text-sm text-muted-foreground">
           Paycheck (leave blank if no paycheck)
-          <Input className="h-11" inputMode="decimal" placeholder="$0" value={paycheck} onChange={(e) => setPaycheck(e.target.value)} />
+          <Input className="h-11 text-foreground" inputMode="decimal" placeholder="$0" value={paycheck} onChange={(e) => setPaycheck(e.target.value)} />
         </label>
         <label className="grid gap-1 text-sm text-muted-foreground">
           Current balance in your spending account (with this paycheck in it)
-          <Input className="h-11" inputMode="decimal" placeholder="$0" value={balance} onChange={(e) => setBalance(e.target.value)} />
+          <Input className="h-11 text-foreground" inputMode="decimal" placeholder="$0" value={balance} onChange={(e) => setBalance(e.target.value)} />
         </label>
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        <Button type="submit" className="h-11">Check in</Button>
+        <Alert>{error}</Alert>
+        <Button type="submit" className="h-11" disabled={busy}>Check in</Button>
       </form>
-      <p className="text-sm text-muted-foreground">
-        {last ? `Last check-in: ${short(last.date)} · balance after savings ${money(last.balanceCents)}` : 'First check-in sets your starting balance.'}
-      </p>
       {r && (
-        <div className="grid gap-1 text-sm">
+        <div role="status" className="grid gap-1 text-sm">
           <ul className="grid gap-1">
             {r.paycheckCents > 0 && <li>Logged {money(r.paycheckCents)} paycheck</li>}
             {r.savingsCents > 0 && <li className="font-semibold">Move {money(r.savingsCents)} to savings</li>}
@@ -100,11 +101,16 @@ export default function CheckIn({ onChange }: { onChange: () => Promise<void> })
             {r.untrackedSpentCents > 0 && <li>Found {money(r.untrackedSpentCents)} of spending since {result.prevDate && short(result.prevDate)}</li>}
             {r.untrackedIncomeCents > 0 && <li>Found {money(r.untrackedIncomeCents)} of extra income</li>}
           </ul>
-          <Button variant={armed ? 'destructive' : 'ghost'} size="sm" className="h-9 w-fit" onClick={armed ? undo : () => setArmed(true)}>
+          <Button variant={armed ? 'destructive' : 'ghost'} className="h-11 w-fit" onClick={armed ? undo : () => setArmed(true)}>
             {armed ? 'Tap again to undo' : 'Undo'}
           </Button>
         </div>
       )}
-    </Card>
+      {last !== undefined && (
+        <p className="text-sm text-muted-foreground">
+          {last ? `Last check-in: ${short(last.date)} · balance after savings ${money(last.balanceCents)}` : 'First check-in sets your starting balance.'}
+        </p>
+      )}
+    </More>
   )
 }

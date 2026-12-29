@@ -7,10 +7,10 @@ Live: https://stacked.colbyjohnson.me
 ## Features
 
 - **Money** – log income and expenses, weekly budget (Mon–Sun) with rollover both ways, spending by category, 8-week chart
-- **Gym** – full-body A/B program, workout logger, automatic progression and deloads, PR tracking, rest timer
+- **Workout** – a 20 minute at-home dumbbell routine and a full-body A/B gym program, workout logger, automatic progression and deloads, PR tracking, rest timer
 - **Progress** – daily weigh-ins with a 7-day average and trend chart
-- **Food** – approved-foods library, daily meal planner, macros vs targets, cost per meal, grocery list, price history
-- **Home** – today at a glance; installs to the iPhone home screen as a PWA
+- **Food** – one-tap weekly meal plan from your usual meals, tick off what you ate, swap any meal, eating-out picks, macros vs targets, cost per meal, grocery list, price history
+- **Today** – a checklist of meals, workout and weigh-in; iPhone Shortcuts buttons and a Scriptable widget; installs to the iPhone home screen as a PWA
 
 ## Stack
 
@@ -25,7 +25,7 @@ npx wrangler d1 migrations apply stacked --local
 npm run dev
 ```
 
-Logic checks: `node worker/budget.check.ts`, `node worker/program.check.ts`, `node worker/food.check.ts`, `node src/progress/trend.check.ts`.
+Logic checks: `node worker/budget.check.ts`, `node worker/program.check.ts`, `node worker/food.check.ts`, `node worker/goals.check.ts`, `node worker/mealplan.check.ts`, `node worker/today.check.ts`, `node src/progress/trend.check.ts`.
 
 Exercise data by [RepDB](https://repdb.co) (repdb.co). It isn't in this repo (license); run `npm run import-exercises` to load it into D1.
 

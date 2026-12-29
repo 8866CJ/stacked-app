@@ -1,14 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, money } from '@/lib/api'
+import { api, cached, money, today } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { More } from '@/components/ui/kit'
 import DeleteButton from '@/money/DeleteButton'
 import { cn } from '@/lib/utils'
 import { fmtDay, num, r, type Food, type Targets } from './types'
 
 const FIELDS = [
   ['name', 'Name'],
-  ['serving', 'Serving (e.g. 1 cup)'],
+  ['serving', 'Serving, like 1 cup'],
   ['cal', 'Calories'],
   ['protein', 'Protein (g)'],
   ['fat', 'Fat (g)'],
@@ -33,7 +34,7 @@ function FoodForm({ initial, submitLabel, onSave, onCancel }: {
     if (!d.name.trim() || !d.serving.trim()) return setError('Name and serving are required.')
     if ([cal, protein, fat, carbs, price].some((n) => n === null)) return setError('Numbers must be 0 or more.')
     try {
-      await onSave({ name: d.name.trim(), serving: d.serving.trim(), cal, protein, fat, carbs, priceCents: Math.round(price! * 100), date: new Date().toLocaleDateString('en-CA') })
+      await onSave({ name: d.name.trim(), serving: d.serving.trim(), cal, protein, fat, carbs, priceCents: Math.round(price! * 100), date: today() })
       setError('')
       if (!onCancel) setD(blank)
     } catch (err) {
@@ -44,15 +45,15 @@ function FoodForm({ initial, submitLabel, onSave, onCancel }: {
   return (
     <form onSubmit={submit} className="grid gap-2">
       {FIELDS.map(([k, label]) => (
-        <Input
-          key={k}
-          className="h-11"
-          aria-label={label}
-          placeholder={label}
-          inputMode={k === 'name' || k === 'serving' ? undefined : 'decimal'}
-          value={d[k]}
-          onChange={(e) => setD({ ...d, [k]: e.target.value })}
-        />
+        <label key={k} className="grid gap-1 text-sm">
+          {label}
+          <Input
+            className="h-11"
+            inputMode={k === 'name' || k === 'serving' ? undefined : 'decimal'}
+            value={d[k]}
+            onChange={(e) => setD({ ...d, [k]: e.target.value })}
+          />
+        </label>
       ))}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="flex gap-2">
@@ -73,7 +74,7 @@ function Price({ f }: { f: Food }) {
   const pct = prev ? Math.round(((f.priceCents - prev) / prev) * 100) : 0
   return (
     <div>
-      <button type="button" aria-expanded={show} onClick={() => setShow(!show)} className="min-h-6 text-left text-xs text-muted-foreground">
+      <button type="button" aria-expanded={show} onClick={() => setShow(!show)} className="min-h-11 min-w-11 text-left text-xs text-muted-foreground">
         {money(f.priceCents)}
         {prev != null && f.priceChangedOn && ` · was ${money(prev)} → ${money(f.priceCents)} (${pct > 0 ? '+' : ''}${pct}%) on ${fmtDay(f.priceChangedOn)}`}
       </button>
@@ -88,16 +89,24 @@ function Price({ f }: { f: Food }) {
 
 type GoalInfo = { goal: string; maintenanceCal: number; targets: Targets }
 const GOAL_OPTS = [
-  ['lean_bulk', 'Lean bulk', 'Gain muscle slowly, minimal fat (+0.25–0.5 lb/week)'],
+  ['lean_bulk', 'Lean bulk', 'Gain muscle slowly, minimal fat (+0.25 to 0.5 lb a week)'],
   ['recomp', 'Recomp', 'Hold weight while training adds muscle'],
   ['maintain', 'Maintain', 'Stay at your current weight'],
-  ['cut', 'Cut', "Small deficit only — you're still growing"],
+  ['cut', 'Cut', "Small deficit only. You're still growing"],
 ] as const
 
 export default function FoodLibrary({ foods, targets, onChange }: { foods: Food[]; targets: Targets; onChange: () => Promise<void> }) {
   const [t, setT] = useState({ cal: String(targets.cal), protein: String(targets.protein), fat: String(targets.fat), carbs: String(targets.carbs) })
   const [msg, setMsg] = useState('')
   const [editing, setEditing] = useState<number | null>(null)
+
+  // targets can change under us (a newer load, a goal picked on Home): refill the inputs when they do
+  const sig = [targets.cal, targets.protein, targets.fat, targets.carbs].join()
+  const [seen, setSeen] = useState(sig)
+  if (sig !== seen) {
+    setSeen(sig)
+    setT({ cal: String(targets.cal), protein: String(targets.protein), fat: String(targets.fat), carbs: String(targets.carbs) })
+  }
 
   async function saveTargets(e: FormEvent) {
     e.preventDefault()
@@ -112,14 +121,14 @@ export default function FoodLibrary({ foods, targets, onChange }: { foods: Food[
     }
   }
 
-  const [info, setInfo] = useState<GoalInfo | null>(null)
+  const [info, setInfo] = useState(() => cached<GoalInfo>(`/api/goals?today=${today()}`))
   useEffect(() => {
-    api<GoalInfo>(`/api/goals?today=${new Date().toLocaleDateString('en-CA')}`).then(setInfo).catch(() => {})
+    api<GoalInfo>(`/api/goals?today=${today()}`).then(setInfo).catch(() => {})
   }, [])
 
   async function pickGoal(goal: string) {
     try {
-      const g = await api<GoalInfo>('/api/goals', { method: 'PUT', body: { goal, today: new Date().toLocaleDateString('en-CA') } })
+      const g = await api<GoalInfo>('/api/goals', { method: 'PUT', body: { goal, today: today() } })
       setInfo(g)
       setT({ cal: String(g.targets.cal), protein: String(g.targets.protein), fat: String(g.targets.fat), carbs: String(g.targets.carbs) })
       await onChange()
@@ -136,33 +145,36 @@ export default function FoodLibrary({ foods, targets, onChange }: { foods: Food[
   }
 
   return (
-    <div className="mt-2 grid gap-5">
-      <div className="grid gap-2">
+    <div className="grid grid-cols-1 gap-5">
+      <div className="grid grid-cols-1 gap-2">
         <h3 className="font-medium">Goal</h3>
         <div className="grid grid-cols-2 gap-2">
           {GOAL_OPTS.map(([k, label, desc]) => (
             <Button key={k} type="button" variant={info?.goal === k ? 'default' : 'outline'} aria-pressed={info?.goal === k} disabled={!info} onClick={() => pickGoal(k)} className={cn('h-auto flex-col items-start gap-0.5 whitespace-normal py-2 text-left')}>
               <span>{label}</span>
-              <span className="text-xs font-normal opacity-80">{desc}</span>
+              <span className="text-xs font-normal">{desc}</span>
             </Button>
           ))}
         </div>
         {info && <p className="text-sm text-muted-foreground">Maintenance estimate: {info.maintenanceCal.toLocaleString('en-US')} cal · adjusts from your weight trend</p>}
       </div>
 
-      <form onSubmit={saveTargets} className="grid gap-2">
+      <form onSubmit={saveTargets} className="grid grid-cols-1 gap-2">
         <h3 className="font-medium">Custom targets</h3>
         <p className="text-sm text-muted-foreground">Picking a goal above recalculates these.</p>
         <div className="grid grid-cols-2 gap-2">
           {([['cal', 'Calories'], ['protein', 'Protein (g)'], ['carbs', 'Carbs (g)'], ['fat', 'Fat (g)']] as const).map(([k, label]) => (
-            <Input key={k} className="h-11" inputMode="decimal" aria-label={label} placeholder={label} value={t[k]} onChange={(e) => setT({ ...t, [k]: e.target.value })} />
+            <label key={k} className="grid gap-1 text-sm">
+              {label}
+              <Input className="h-11" inputMode="decimal" value={t[k]} onChange={(e) => setT({ ...t, [k]: e.target.value })} />
+            </label>
           ))}
         </div>
         {msg && <p role="status" className="text-sm text-muted-foreground">{msg}</p>}
         <Button type="submit" className="h-11">Save targets</Button>
       </form>
 
-      <div className="grid gap-2">
+      <div className="grid grid-cols-1 gap-2">
         <h3 className="font-medium">Foods</h3>
         {foods.length === 0 && <p className="text-sm text-muted-foreground">No foods yet. Add one below.</p>}
         {foods.map((f) =>
@@ -178,7 +190,7 @@ export default function FoodLibrary({ foods, targets, onChange }: { foods: Food[
             <div key={f.id} className="flex items-center gap-2 border-t pt-2">
               <div className="min-w-0 flex-1">
                 <p className="truncate">{f.name} <span className="text-muted-foreground">· {f.serving}</span></p>
-                <p className="text-xs text-muted-foreground">{r(f.protein)} g P · {r(f.cal)} cal</p>
+                <p className="text-xs text-muted-foreground">{r(f.protein)} g protein, {r(f.cal)} cal</p>
                 <Price f={f} />
               </div>
               <Button variant="outline" className="h-11" onClick={() => setEditing(f.id)}>Edit</Button>
@@ -188,11 +200,10 @@ export default function FoodLibrary({ foods, targets, onChange }: { foods: Food[
         )}
       </div>
 
-      <div className="grid gap-2">
-        <h3 className="font-medium">Add food</h3>
+      <More title="Add a food">
         <FoodForm initial={blank} submitLabel="Add food" onSave={save(null)} />
-        <p className="text-xs text-muted-foreground">Prices are estimates — update them when you shop.</p>
-      </div>
+        <p className="text-xs text-muted-foreground">Prices are estimates. Update them when you shop.</p>
+      </More>
     </div>
   )
 }

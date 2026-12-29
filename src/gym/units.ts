@@ -1,6 +1,8 @@
 export type Unit = 'lb' | 'kg'
+export type Place = 'gym' | 'home'
+export type Setup = 'floor' | 'flat' | 'adjustable'
 export type SetRow = { id: number; exercise: string; name: string; setNo: number; weightKg: number; reps: number }
-export type Workout = { id: number; template: 'A' | 'B'; date: string; finished: boolean; sets: SetRow[] }
+export type Workout = { id: number; template: 'A' | 'B'; place: Place; date: string; finished: boolean; sets: SetRow[] }
 export type HowTo = { images: string[]; instructions: string[]; tips: string[]; muscles: string[] }
 export type PlanExercise = {
   key: string
@@ -11,6 +13,7 @@ export type PlanExercise = {
   reps: number
   restSec: number
   targetKg: number | null
+  isStart: boolean
   howTo: HowTo | null
 }
 export type NewPr = { kind: 'weight' | 'e1rm'; reps: number | null; valueKg: number }
@@ -31,3 +34,7 @@ export const toKg = (value: number, unit: Unit) => (unit === 'lb' ? value * KG_P
 
 export const fmtDate = (d: string) =>
   new Date(d + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '')
+
+/** At home weights are per dumbbell; the goblet squat uses just one. */
+export const perHand = (place: Place, e: PlanExercise) => place === 'home' && e.exerciseId !== 'db-goblet-squat'
+export const title = (w: { place: Place; template: 'A' | 'B' }) => (w.place === 'home' ? 'At home workout' : `Gym workout ${w.template}`)

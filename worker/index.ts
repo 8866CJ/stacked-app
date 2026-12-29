@@ -5,6 +5,8 @@ import money from './money.ts'
 import prefs from './prefs.ts'
 import food from './food.ts'
 import goals from './goals.ts'
+import today from './today.ts'
+import { quick, quickKey } from './quick.ts'
 import progress from './progress.ts'
 
 const app = new Hono<{ Bindings: Env }>().basePath('/api')
@@ -18,5 +20,8 @@ app.route('/prefs', prefs)
 app.route('/progress', progress)
 app.route('/food', food)
 app.route('/goals', goals)
+app.route('/today', today)
+app.route('/quick-key', quickKey)
+app.route('/quick', quick)
 
 export default app

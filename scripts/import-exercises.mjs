@@ -22,6 +22,15 @@ const SLOTS = {
   leg_press: 'leg-press',
   pushdown: 'tricep-pushdown', // Cable Tricep Pushdown
 }
+// at-home slot -> [every bench setup's default, then dumbbell-only swap options]
+const HOME = {
+  h_squat: ['db-goblet-squat', 'db-squat', 'reverse-lunge', 'dumbbell-romanian-deadlift', 'dumbbell-split-squat', 'dumbbell-calf-raise'],
+  h_press: ['dumbbell-floor-press', 'db-bench-press', 'incline-db-press', 'db-fly', 'db-svend-press'],
+  h_row: ['bent-over-db-row', 'single-arm-db-row', 'chest-supported-db-row', 'renegade-row', 'rear-delt-fly'],
+  h_shoulder: ['dumbbell-shoulder-press', 'seated-db-press', 'arnold-press', 'dumbbell-front-raise', 'db-shrug'],
+  h_raise: ['lateral-raise', 'seated-dumbbell-lateral-raise', 'side-lying-lateral-raise', 'dumbbell-tricep-extension', 'tricep-kickback'],
+  h_curl: ['bicep-curl', 'hammer-curl', 'concentration-curl', 'seated-dumbbell-curl', 'overhead-tricep-extension'],
+}
 const NO_GYM = new Set(['', 'resistance_band', 'loop_band', 'kettlebell', 'suspension_trainer', 'rings', 'bosu_ball', 'stability_ball', 'sandbag', 'medicine_ball', 'slam_ball', 'wall_ball', 'climbing_rope', 'battle_rope', 'plyo_box', 'jump_rope'])
 
 const data = (await (await fetch(`${SRC}/exercises.json`)).json()).exercises
@@ -48,6 +57,12 @@ for (const [slot, id] of Object.entries(SLOTS)) {
     .slice(0, 6)
     .forEach(add)
 }
+
+for (const [slot, ids] of Object.entries(HOME))
+  for (const id of ids) {
+    if (byId.has(id)) picked.set(id, (picked.get(id) ?? new Set()).add(slot))
+    else console.warn(`WARNING: ${slot} -> "${id}" not found in dataset, skipped`)
+  }
 
 const q = (v) => (v == null || v === '' ? 'null' : `'${String(v).replaceAll("'", "''")}'`)
 const url = (p) => (p ? `${SRC}/${p}` : null)

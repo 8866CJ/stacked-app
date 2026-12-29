@@ -1,6 +1,11 @@
 import { useEffect, useRef } from 'react'
 import { authClient } from '@/lib/auth'
 
+// Last GET answer per URL, so switching tabs shows the old data at once instead of flashing "Loading…".
+const cache = new Map<string, unknown>()
+export const cached = <T>(path: string): T | null => (cache.get(path) as T | undefined) ?? null
+export const clearCache = () => cache.clear()
+
 export async function api<T>(path: string, init: Omit<RequestInit, 'body'> & { body?: unknown } = {}): Promise<T> {
   const res = await fetch(path, {
     ...init,
@@ -8,14 +13,28 @@ export async function api<T>(path: string, init: Omit<RequestInit, 'body'> & { b
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
   })
   // Session expired: clear it so the app falls back to the login screen.
-  if (res.status === 401) await authClient.signOut()
+  if (res.status === 401) {
+    clearCache()
+    await authClient.signOut()
+  }
   if (!res.ok) {
     const data = (await res.json().catch(() => null)) as { error?: string } | null
     throw new Error(data?.error ?? `Request failed (${res.status})`)
   }
   if (res.status === 204) return undefined as T
-  return (await res.json()) as T
+  const data = (await res.json()) as T
+  if (!init.method || init.method === 'GET') cache.set(path, data)
+  return data
 }
+
+export const today = () => new Date().toLocaleDateString('en-CA')
+export const addDays = (d: string, n: number) => {
+  const x = new Date(d + 'T00:00:00')
+  x.setDate(x.getDate() + n)
+  return x.toLocaleDateString('en-CA')
+}
+/** Monday of the week containing d */
+export const monday = (d: string) => addDays(d, -((new Date(d + 'T00:00:00').getDay() + 6) % 7))
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 export const money = (cents: number) => usd.format(cents / 100)

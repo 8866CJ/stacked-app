@@ -1,11 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Check } from 'lucide-react'
-import { api, money, toCents } from '@/lib/api'
+import { api, cached, money, today, toCents } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Alert } from '@/components/ui/kit'
 import DeleteButton from './DeleteButton'
 
 export type Category = { id: number; name: string }
+type Prefs = { savingsPct: number; payWeeks: number }
 
 export default function Settings({
   budgetCents,
@@ -20,9 +22,12 @@ export default function Settings({
   const [newCat, setNewCat] = useState('')
   const [edits, setEdits] = useState<Record<number, string>>({})
   const [error, setError] = useState('')
-  const [prefs, setPrefs] = useState({ savingsPct: '20', payWeeks: '2' })
+  const [prefs, setPrefs] = useState(() => {
+    const p = cached<Prefs>('/api/money/prefs')
+    return { savingsPct: String(p?.savingsPct ?? 20), payWeeks: String(p?.payWeeks ?? 2) }
+  })
   useEffect(() => {
-    api<{ savingsPct: number; payWeeks: number }>('/api/money/prefs')
+    api<Prefs>('/api/money/prefs')
       .then((p) => setPrefs({ savingsPct: String(p.savingsPct), payWeeks: String(p.payWeeks) }))
       .catch((e) => setError((e as Error).message))
   }, [])
@@ -44,7 +49,7 @@ export default function Settings({
     run(async () => {
       await api('/api/money/budget', {
         method: 'PUT',
-        body: { weeklyBudgetCents: cents, today: new Date().toLocaleDateString('en-CA') },
+        body: { weeklyBudgetCents: cents, today: today() },
       })
       setBudget('')
     })
@@ -68,26 +73,28 @@ export default function Settings({
   return (
     <div className="grid gap-5 pt-2">
       <form onSubmit={saveBudget} className="grid gap-2">
-        <p className="text-sm text-muted-foreground">
-          Weekly budget{budgetCents !== null && `: ${money(budgetCents)}`}
-        </p>
+        <label htmlFor="budget" className="text-sm text-muted-foreground">
+          New weekly budget{budgetCents !== null && ` (now ${money(budgetCents)})`}
+        </label>
         <div className="flex gap-2">
-          <Input className="h-11" inputMode="decimal" placeholder="New amount" value={budget} onChange={(e) => setBudget(e.target.value)} />
+          <Input id="budget" className="h-11" inputMode="decimal" placeholder="$0" value={budget} onChange={(e) => setBudget(e.target.value)} />
           <Button type="submit" className="h-11">Save</Button>
         </div>
         <p className="text-xs text-muted-foreground">Set automatically when you check in with a paycheck.</p>
       </form>
 
       <form onSubmit={savePrefs} className="grid gap-2">
-        <label className="flex items-center gap-2 text-sm text-muted-foreground">
-          Savings per paycheck:
-          <Input className="h-11 w-20" inputMode="numeric" value={prefs.savingsPct} onChange={(e) => setPrefs({ ...prefs, savingsPct: e.target.value })} />%
-        </label>
-        <label className="flex items-center gap-2 text-sm text-muted-foreground">
-          Paid every
-          <Input className="h-11 w-20" inputMode="numeric" value={prefs.payWeeks} onChange={(e) => setPrefs({ ...prefs, payWeeks: e.target.value })} />weeks
-        </label>
-        <Button type="submit" variant="secondary" className="h-11">Save</Button>
+        <div className="grid grid-cols-2 items-end gap-2">
+          <label className="grid gap-1 text-sm text-muted-foreground">
+            Savings per paycheck (%)
+            <Input className="h-11 text-foreground" inputMode="numeric" value={prefs.savingsPct} onChange={(e) => setPrefs({ ...prefs, savingsPct: e.target.value })} />
+          </label>
+          <label className="grid gap-1 text-sm text-muted-foreground">
+            Weeks between paychecks
+            <Input className="h-11 text-foreground" inputMode="numeric" value={prefs.payWeeks} onChange={(e) => setPrefs({ ...prefs, payWeeks: e.target.value })} />
+          </label>
+        </div>
+        <Button type="submit" variant="secondary" className="h-11">Save paycheck settings</Button>
       </form>
 
       <div className="grid gap-1">
@@ -117,12 +124,12 @@ export default function Settings({
           )
         })}
         <form onSubmit={addCat} className="mt-2 flex gap-2">
-          <Input className="h-11" placeholder="New category" value={newCat} onChange={(e) => setNewCat(e.target.value)} />
+          <Input className="h-11" placeholder="New category" aria-label="New category" value={newCat} onChange={(e) => setNewCat(e.target.value)} />
           <Button type="submit" className="h-11">Add</Button>
         </form>
       </div>
 
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <Alert>{error}</Alert>
     </div>
   )
 }

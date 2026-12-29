@@ -1,7 +1,8 @@
 import { Hono } from 'hono'
 import { requireUser } from './auth.ts'
-import { available } from './recipes.ts'
-import { planWeek, SCHOOL } from './mealplan.ts'
+import { EAT_OUT } from './eatout.ts'
+import { available, DEFAULT_USUALS, RECIPES, type MealName } from './recipes.ts'
+import { FAMILY, planWeek, SCHOOL } from './mealplan.ts'
 
 const food = new Hono<{ Bindings: Env; Variables: { userId: string } }>()
 food.use('*', requireUser)
@@ -31,6 +32,11 @@ export const SEED_FOODS: [string, string, number, number, number, number, number
   ['Apple', '1 medium', 95, 0.5, 0.3, 25, 70, 'publix'],
   ['Green grapes', '1 cup', 105, 1, 0.2, 27, 90, 'publix'],
   [SCHOOL, '1 tray', 650, 30, 22, 82, 325, 'publix'],
+  ['Precooked bacon', '2 strips', 70, 5, 5.5, 0, 70, 'publix'],
+  ['Bacon crumbles', '2 tbsp', 50, 6, 3, 0, 35, 'costco'],
+  ['White cheddar', '1 slice', 80, 5, 6.5, 0, 35, 'publix'],
+  ['Shredded Mexican cheese', '1/4 cup', 110, 6, 9, 1, 30, 'costco'],
+  [FAMILY, '1 plate', 800, 40, 32, 88, 0, 'publix'],
 ]
 
 // Seed once per user, atomically: one batch (= one transaction). The foods insert is a single statement guarded by
@@ -38,8 +44,7 @@ export const SEED_FOODS: [string, string, number, number, number, number, number
 // requests can't double-seed and a failure leaves nothing half-done.
 // Seed values are our own constants, inlined because D1 caps bound parameters at 100 per statement.
 const SEED_VALUES = SEED_FOODS.map((f) => `('${f[0]}', '${f[1]}', ${f.slice(2, 7).join(', ')}, '${f[7]}')`).join(',\n')
-food.use('*', async (c, next) => {
-  const u = c.get('userId'), db = c.env.DB
+export const seedFoods = async (db: D1Database, u: string) => {
   if (!(await db.prepare('select 1 from foods where user_id = ?').bind(u).first())) {
     await db.batch([
       db.prepare(`insert into foods (user_id, name, serving, cal, protein, fat, carbs, price_cents, store)
@@ -49,6 +54,9 @@ food.use('*', async (c, next) => {
       db.prepare('insert or ignore into nutrition_targets (user_id, cal, protein, fat, carbs) values (?, ?, ?, ?, ?)').bind(u, ...SEED_TARGETS),
     ])
   }
+}
+food.use('*', async (c, next) => {
+  await seedFoods(c.env.DB, c.get('userId'))
   await next()
 })
 
@@ -180,15 +188,120 @@ const getItem = async (db: D1Database, u: string, iid: number) => {
   return r && toItem(r)
 }
 
-food.get('/day', async (c) => {
-  const u = c.get('userId'), d = date(c.req.query('date'))
-  const [t, rows] = await c.env.DB.batch([
-    c.env.DB.prepare(`select ${TARGETS} from nutrition_targets where user_id = ?`).bind(u),
-    c.env.DB.prepare(`${ITEM} where p.user_id = ? and p.date = ?
+// ---- day ----
+const TITLES: Record<MealName, string> = { breakfast: 'Breakfast', lunch: 'Lunch', snack: 'After-school snack', dinner: 'Dinner', late: 'Late snack' }
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+const label = (r: Row) => (r.recipe && !r.recipe.startsWith('out:') && RECIPES.find((x) => x.id === r.recipe)?.name) || (r.name === 'Milk 2%' ? 'milk' : r.name.replace(' (estimate)', ''))
+
+export const getDay = async (db: D1Database, u: string, d: string) => {
+  const [t, rows, checks, foods] = await db.batch([
+    db.prepare(`select ${TARGETS} from nutrition_targets where user_id = ?`).bind(u),
+    db.prepare(`${ITEM} where p.user_id = ? and p.date = ?
       order by case p.meal when 'breakfast' then 0 when 'lunch' then 1 when 'snack' then 2 when 'dinner' then 3 else 4 end, p.id`).bind(u, d),
+    db.prepare('select meal from meal_checks where user_id = ? and date = ?').bind(u, d),
+    db.prepare('select name from foods where user_id = ? and archived = 0').bind(u),
   ])
-  const items = (rows.results as Row[]).map(toItem)
-  return c.json({ date: d, targets: t.results[0], items, totals: itemTotals(items) })
+  const raw = rows.results as Row[], items = raw.map(toItem)
+  const checked = new Set((checks.results as { meal: string }[]).map((x) => x.meal))
+  const meals = (Object.keys(TITLES) as MealName[]).flatMap((m) => {
+    const mine = raw.filter((r) => r.meal === m)
+    if (!mine.length) return []
+    const total = itemTotals(items.filter((i) => i.meal === m))
+    return [{ meal: m, title: TITLES[m], name: cap([...new Set(mine.map(label))].join(' + ')), recipe: mine[0].recipe, cal: total.cal, protein: total.protein, eaten: checked.has(m) }]
+  })
+  const { cal, protein, fat, carbs } = itemTotals(items.filter((i) => checked.has(i.meal)))
+  // one dinner to suggest, a different one each day; nuggets are a treat, only in 1 of 3 weeks
+  const day = Date.parse(d) / 864e5
+  const dinners = available(new Set((foods.results as { name: string }[]).map((f) => f.name)))
+    .filter((r) => r.meals.includes('dinner') && (r.id !== 'nuggets-fries' || Math.floor(day / 7) % 3 === 0))
+  return {
+    date: d, targets: t.results[0] as { cal: number; protein: number; fat: number; carbs: number }, items, totals: itemTotals(items),
+    meals, eaten: { cal, protein, fat, carbs }, dinnerIdea: dinners[day % dinners.length]?.id ?? null,
+  }
+}
+
+food.get('/day', async (c) => c.json(await getDay(c.env.DB, c.get('userId'), date(c.req.query('date')))))
+
+food.put('/eaten', async (c) => {
+  const u = c.get('userId'), b = await json(c), d = date(b.date), m = meal(b.meal)
+  if (typeof b.eaten !== 'boolean') bad('eaten must be true or false.')
+  await (b.eaten
+    // only a meal that has food can be checked
+    ? c.env.DB.prepare('insert or ignore into meal_checks (user_id, date, meal) select ?1, ?2, ?3 where exists (select 1 from plan_items where user_id = ?1 and date = ?2 and meal = ?3)')
+    : c.env.DB.prepare('delete from meal_checks where user_id = ? and date = ? and meal = ?')
+  ).bind(u, d, m).run()
+  return c.body(null, 204)
+})
+
+// A bought meal from the library; a missing one tells the user instead of silently planning nothing.
+const libraryFood = async (db: D1Database, u: string, name: string) =>
+  (await db.prepare('select id from foods where user_id = ? and name = ? and archived = 0 order by id').bind(u, name).first<{ id: number }>())?.id ??
+  bad(`Add a food named "${name}" to your foods first.`)
+
+// Eat-out foods are kept archived: hidden from the library, pickers and planner, still shown on the day.
+const eatOutFood = async (db: D1Database, u: string, o: (typeof EAT_OUT)[number]) => {
+  const name = `${o.place}: ${o.name}`
+  const have = await db.prepare('select id from foods where user_id = ? and name = ?').bind(u, name).first<{ id: number }>()
+  if (have) return have.id
+  const [ins] = await db.batch([
+    db.prepare("insert into foods (user_id, name, serving, cal, protein, fat, carbs, price_cents, archived) values (?, ?, '1 meal', ?, ?, ?, ?, 0, 1) returning id").bind(u, name, o.cal, o.protein, o.fat, o.carbs),
+    db.prepare("insert into food_prices (user_id, food_id, price_cents, date) values (?, last_insert_rowid(), 0, '2000-01-01')").bind(u),
+  ])
+  return (ins.results[0] as { id: number }).id
+}
+
+food.put('/meal', async (c) => {
+  const u = c.get('userId'), db = c.env.DB, b = await json(c), d = date(b.date), m = meal(b.meal)
+  const choice = text(b.choice, 60, 'choice')
+  let add: { foodId: number; servings: number }[], recipe: string | null = null, paid = 'family'
+  if (choice === 'family' || choice === 'school') {
+    add = [{ foodId: await libraryFood(db, u, choice === 'family' ? FAMILY : SCHOOL), servings: 1 }]
+    if (choice === 'school') paid = 'me'
+  } else if (choice.startsWith('out:')) {
+    const o = EAT_OUT.find((x) => x.id === choice) ?? bad('Pick a valid meal.')
+    add = [{ foodId: await eatOutFood(db, u, o), servings: 1 }]
+    recipe = o.id
+  } else {
+    const by = new Map((await userFoods(db, u)).map((f) => [f.name, f.id]))
+    const rc = available(new Set(by.keys())).find((x) => x.id === choice) ?? bad('Pick a valid meal.')
+    add = rc.components.map((x) => ({ foodId: by.get(x.food)!, servings: x.servings }))
+    recipe = rc.id
+  }
+  const { results: old } = await db.prepare('select food_id as foodId, recipe, logged from plan_items where user_id = ? and date = ? and meal = ?').bind(u, d, m).all<{ foodId: number; recipe: string | null; logged: number }>()
+  // already this choice: keep it, so it stays checked and logged
+  const same = recipe ? old.length > 0 && old.every((x) => x.recipe === recipe) : old.length === 1 && old[0].recipe === null && old[0].foodId === add[0].foodId
+  if (same) return c.body(null, 204)
+  const logged = old.some((x) => x.logged) ? 1 : 0 // already paid in Money: swapping away and back must not charge twice
+  await db.batch([
+    db.prepare('delete from plan_items where user_id = ? and date = ? and meal = ?').bind(u, d, m),
+    db.prepare('delete from meal_checks where user_id = ? and date = ? and meal = ?').bind(u, d, m),
+    ...add.map((x) => db.prepare('insert into plan_items (user_id, date, meal, food_id, servings, paid_by, recipe, logged) values (?, ?, ?, ?, ?, ?, ?, ?)').bind(u, d, m, x.foodId, x.servings, paid, recipe, logged)),
+  ])
+  return c.body(null, 204)
+})
+
+food.get('/eatout', (c) => c.json(EAT_OUT))
+
+// ---- usuals ----
+const getUsuals = async (db: D1Database, u: string) => {
+  const raw = (await db.prepare('select usuals from prefs where user_id = ?').bind(u).first<{ usuals: string | null }>())?.usuals
+  try {
+    const v: unknown = JSON.parse(raw ?? 'null')
+    const ids = Array.isArray(v) ? RECIPES.map((r) => r.id).filter((x) => v.includes(x)) : []
+    return ids.length ? ids : DEFAULT_USUALS
+  } catch {
+    return DEFAULT_USUALS
+  }
+}
+
+food.get('/usuals', async (c) => c.json({ ids: await getUsuals(c.env.DB, c.get('userId')) }))
+
+food.put('/usuals', async (c) => {
+  const { ids } = await json(c)
+  if (!Array.isArray(ids) || !ids.length || !ids.every((x) => RECIPES.some((r) => r.id === x))) bad('Pick at least one recipe.')
+  await c.env.DB.prepare('insert into prefs (user_id, usuals) values (?, ?) on conflict (user_id) do update set usuals = excluded.usuals')
+    .bind(c.get('userId'), JSON.stringify([...new Set(ids as string[])])).run()
+  return c.body(null, 204)
 })
 
 food.post('/items', async (c) => {
@@ -216,7 +329,12 @@ food.patch('/items/:id', async (c) => {
 })
 
 food.delete('/items/:id', async (c) => {
-  const r = await c.env.DB.prepare('delete from plan_items where id = ? and user_id = ?').bind(id(c.req.param('id')), c.get('userId')).run()
+  const u = c.get('userId')
+  const [r] = await c.env.DB.batch([
+    c.env.DB.prepare('delete from plan_items where id = ? and user_id = ?').bind(id(c.req.param('id')), u),
+    // an emptied meal can't stay "eaten"
+    c.env.DB.prepare('delete from meal_checks where user_id = ?1 and not exists (select 1 from plan_items p where p.user_id = ?1 and p.date = meal_checks.date and p.meal = meal_checks.meal)').bind(u),
+  ])
   return r.meta.changes ? c.body(null, 204) : c.json({ error: 'Item not found.' }, 404)
 })
 
@@ -249,13 +367,15 @@ food.get('/grocery', async (c) => {
   const days = (Date.parse(to) - Date.parse(from)) / 864e5 + 1
   if (days < 1 || days > 31) bad('Range must be 1-31 days, with to on or after from.')
   const { results } = await c.env.DB.prepare(`select foodId, name, serving, store, round(sum(servings), 2) as servings, sum(c) as costCents, sum(case when paid_by = 'me' then c else 0 end) as myCostCents,
+      max(coalesce(recipe, '') like 'out:%') as eatOut,
       exists (select 1 from grocery_checks g where g.user_id = ?1 and g.list_from = ?2 and g.food_id = foodId) as checked from (
-      select f.id as foodId, f.name, f.serving, f.store, p.servings, p.paid_by, cast(round(${PRICE_AT} * p.servings) as integer) as c
+      select f.id as foodId, f.name, f.serving, f.store, p.servings, p.paid_by, p.recipe, cast(round(${PRICE_AT} * p.servings) as integer) as c
       from plan_items p join foods f on f.id = p.food_id where p.user_id = ?1 and p.date between ?2 and ?3)
-    group by foodId order by name collate nocase`).bind(u, from, to).all<{ name: string; costCents: number; myCostCents: number; checked: number }>()
+    group by foodId order by name collate nocase`).bind(u, from, to).all<{ name: string; costCents: number; myCostCents: number; checked: number; eatOut: number }>()
   const sum = (k: 'costCents' | 'myCostCents') => results.reduce((a, r) => a + r[k], 0)
-  // the school lunch is bought at school: it counts toward cost but isn't on the shopping list
-  return c.json({ from, to, items: results.filter((r) => r.name !== SCHOOL).map((r) => ({ ...r, checked: !!r.checked })), totals: { costCents: sum('costCents'), myCostCents: sum('myCostCents') } })
+  // school lunch, family dinner and eating out count toward cost but aren't on the shopping list
+  const shop = results.filter((r) => r.name !== SCHOOL && r.name !== FAMILY && !r.eatOut)
+  return c.json({ from, to, items: shop.map((r) => ({ ...r, eatOut: undefined, checked: !!r.checked })), totals: { costCents: sum('costCents'), myCostCents: sum('myCostCents') } })
 })
 
 // ---- recipes + auto plan ----
@@ -272,25 +392,37 @@ food.get('/recipes', async (c) => {
 })
 
 food.post('/plan-week', async (c) => {
-  const u = c.get('userId'), b = await json(c), ws = date(b.weekStart, 'weekStart')
+  const u = c.get('userId'), db = c.env.DB, b = await json(c), ws = date(b.weekStart, 'weekStart'), now = date(b.today, 'today')
   if (new Date(ws + 'T00:00:00Z').getUTCDay() !== 1) bad('weekStart must be a Monday.')
   const we = new Date(Date.parse(ws) + 6 * 864e5).toISOString().slice(0, 10)
   if (typeof b.replace !== 'boolean') bad('replace must be true or false.')
-  const [foods, t, n] = await Promise.all([
-    userFoods(c.env.DB, u),
-    c.env.DB.prepare('select cal, protein from nutrition_targets where user_id = ?').bind(u).first<{ cal: number; protein: number }>(),
-    c.env.DB.prepare('select count(*) as n from plan_items where user_id = ? and date between ? and ?').bind(u, ws, we).first<{ n: number }>(),
+  if (typeof b.school !== 'boolean') bad('school must be true or false.')
+  if (now > we) bad('That week is already over.')
+  const from = now > ws ? now : ws
+  const [foods, t, usuals, meals, checks] = await Promise.all([
+    userFoods(db, u),
+    db.prepare('select cal, protein from nutrition_targets where user_id = ?').bind(u).first<{ cal: number; protein: number }>(),
+    getUsuals(db, u),
+    db.prepare('select date, meal, max(logged) as logged from plan_items where user_id = ? and date between ? and ? group by date, meal').bind(u, from, we).all<{ date: string; meal: string; logged: number }>(),
+    db.prepare('select date, meal from meal_checks where user_id = ? and date between ? and ?').bind(u, from, we).all<{ date: string; meal: string }>(),
   ])
-  if (n!.n && !b.replace) return c.json({ error: 'This week already has meals.' }, 409)
-  const { items } = planWeek({ weekStart: ws, foods, targets: t!, recipes: available(new Set(foods.map((f) => f.name))) })
-  if (!items.length) bad('Add some foods first.')
+  // eaten or logged meals are locked: not deleted, not planned over
+  const key = (x: { date: string; meal: string }) => `${x.date} ${x.meal}`
+  const locked = new Set([...checks.results, ...meals.results.filter((x) => x.logged)].map(key))
+  if (!b.replace && meals.results.some((x) => !locked.has(key(x)))) return c.json({ error: 'This week already has meals.' }, 409)
+  const recipes = available(new Set(foods.map((f) => f.name))).filter((r) => usuals.includes(r.id))
+  const plan = planWeek({ weekStart: ws, foods, targets: t!, recipes, school: b.school as boolean })
+  if (!plan.items.length) bad('Add some foods first.')
+  const items = plan.items.filter((i) => i.date >= from && !locked.has(key(i)))
   // values are our own ids/numbers/constants (D1 caps bound params at 100 per statement)
   const values = items.map((i) => `('${i.date}', '${i.meal}', ${i.foodId}, ${i.servings}, '${i.paidBy}', ${i.recipe ? `'${i.recipe}'` : 'null'})`).join(', ')
-  await c.env.DB.batch([
-    c.env.DB.prepare('delete from plan_items where user_id = ? and date between ? and ?').bind(u, ws, we),
-    c.env.DB.prepare(`insert into plan_items (user_id, date, meal, food_id, servings, paid_by, recipe) select ?, v.* from (values ${values}) v`).bind(u),
+  await db.batch([
+    db.prepare(`delete from plan_items where user_id = ?1 and date between ?2 and ?3
+      and not exists (select 1 from meal_checks m where m.user_id = ?1 and m.date = plan_items.date and m.meal = plan_items.meal)
+      and not exists (select 1 from plan_items l where l.user_id = ?1 and l.date = plan_items.date and l.meal = plan_items.meal and l.logged = 1)`).bind(u, from, we),
+    ...(items.length ? [db.prepare(`insert into plan_items (user_id, date, meal, food_id, servings, paid_by, recipe) select ?, v.* from (values ${values}) v`).bind(u)] : []),
   ])
-  return c.json({ days: 7, items: items.length }, 201)
+  return c.json({ days: (Date.parse(we) - Date.parse(from)) / 864e5 + 1, items: items.length }, 201)
 })
 
 food.put('/grocery/check', async (c) => {

@@ -27,6 +27,10 @@ export const RECIPES: Recipe[] = [
     ['Whisk the eggs with salt and pepper.', 'Spray a pan, cook on medium, stirring, until just set (about 3 min).', 'Toast the bread. Serve with the apple and milk.']),
   r('breakfast-burrito', 'Egg breakfast burrito', ['breakfast'], 10, [['Egg', 3], ['Flour tortilla', 2], ['Milk 2%', 1]], ['salt', 'pepper', 'oil spray', 'ketchup (optional)'],
     ['Scramble the eggs in a sprayed pan with salt and pepper.', 'Warm the tortillas 15 sec each in the microwave.', 'Spoon the eggs in, roll up. Wrap in foil to take it with you.']),
+  r('bacon-bagel', 'Bacon, egg & cheddar bagel', ['breakfast'], 8, [['Bagel', 1], ['Precooked bacon', 2], ['Egg', 2], ['White cheddar', 2]], ['salt', 'pepper', 'oil spray'],
+    ['Toast the bagel.', 'Fry the eggs in a sprayed pan, 2-3 min per side.', 'Microwave the 4 bacon strips about 20 sec.', 'Stack the eggs, bacon and cheddar on the bagel.']),
+  r('bacon-wrap', 'Bacon, egg & cheese wrap', ['breakfast'], 7, [['Flour tortilla', 1], ['Bacon crumbles', 1], ['Egg', 2], ['Shredded Mexican cheese', 1]], ['salt', 'pepper', 'oil spray'],
+    ['Scramble the eggs in a sprayed pan on medium, about 3 min.', 'Stir in the bacon and cheese for the last 30 sec.', 'Warm the tortilla 15 sec in the microwave, fill and roll.']),
   r('nalesniki', 'Egg crepes with peanut butter', ['breakfast'], 20, [['Egg', 3], ['Milk 2%', 1], ['Peanut butter', 1]], ['flour', 'butter', 'sugar (pinch)', 'salt'],
     ['Whisk 3 eggs, 1/2 cup flour, 1/2 cup milk, a splash of water and a pinch of salt until smooth. Makes 3-4 crepes.', 'Melt a little butter in a non-stick pan on medium. Pour in a thin layer, swirling.', 'Flip when the edges lift and the top is dry. Spread with peanut butter and roll up.'],
     '53022'),
@@ -41,6 +45,10 @@ export const RECIPES: Recipe[] = [
   r('pb-shake', 'Peanut butter milk shake', ['late'], 3, [['Milk 2%', 2], ['Peanut butter', 1]], ['ice (optional)'], ['Blend the milk and peanut butter (with ice if you like) until smooth.']),
   r('egg-toast', 'Egg & toast', ['late'], 8, [['Egg', 2], ['Bread', 2]], ['salt', 'pepper', 'oil spray'],
     ['Fry or scramble the eggs in a sprayed pan (3 min).', 'Toast the bread, season, and eat.']),
+  r('chicken-cup', 'Air-fried chicken cup', ['snack', 'late'], 12, [['Chicken breast', 1.5]], ['salt', 'pepper', 'garlic powder', 'oil spray'],
+    ['Night before: move a bag of frozen cubes to the fridge.', 'Spray and season the cubes.', 'Air fryer 400F, 8-10 min, shaking once, until 165F inside.']),
+  r('beef-cup', 'Air-fried beef cup', ['snack', 'late'], 12, [['Ground beef 85/15', 1.5]], ['salt', 'pepper', 'garlic powder'],
+    ['Night before: move a bag of frozen cubes to the fridge.', 'Season the cubes.', 'Air fryer 400F, 8-10 min, shaking once, until 160F inside.']),
   // dinners / weekend lunches
   r('chicken-rice', 'Chicken rice bowl with broccoli', ['lunch', 'dinner'], 25, [['Chicken breast', 2], ['White rice', 2], ['Broccoli', 1]], ['salt', 'pepper', 'garlic powder', 'oil spray', 'soy sauce'],
     ['Season the chicken with salt, pepper and garlic powder.', 'Air fryer 400F for 14-16 min, flipping once, until 165F inside. Rest 5 min, slice.', 'Microwave the broccoli with a splash of water 3 min.', 'Serve over rice with a little soy sauce.']),
@@ -67,3 +75,8 @@ export const RECIPES: Recipe[] = [
 
 /** Recipes whose foods are all in `names` (e.g. the user's non-archived foods). */
 export const available = (names: Set<string>) => RECIPES.filter((x) => x.components.every((c) => names.has(c.food)))
+
+/** Meals the weekly plan uses until CJ picks his own (his picks, 2026-12-28). */
+export const DEFAULT_USUALS = ['pb-bagel', 'bacon-bagel', 'bacon-wrap', 'bar-apple', 'bar-milk', 'pb-toast-milk', 'pb-sandwich', 'grapes-granola', 'chicken-cup', 'beef-cup', 'chicken-wraps', 'beef-rice', 'chicken-rice', 'chicken-pasta']
+/** Made from frozen cubes that need a night in the fridge. */
+export const THAW = ['chicken-cup', 'beef-cup']

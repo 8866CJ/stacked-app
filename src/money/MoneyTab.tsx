@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { ChevronDown } from 'lucide-react'
-import { api, money, toCents, useRefreshOnFocus } from '@/lib/api'
+import { api, cached, money, toCents, today, useRefreshOnFocus } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Alert, Bar, More, Segmented } from '@/components/ui/kit'
 import { cn } from '@/lib/utils'
 import CheckIn from './CheckIn'
 import DeleteButton from './DeleteButton'
@@ -23,34 +23,76 @@ type Summary = {
 }
 type Tx = { id: number; kind: 'income' | 'expense'; amountCents: number; categoryId: number | null; note: string; date: string }
 
-const today = () => new Date().toLocaleDateString('en-CA')
 const short = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-const select =
-  'h-11 w-full rounded-lg border border-input bg-transparent px-2.5 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 [&>option]:bg-background'
+const summaryPath = () => `/api/money/summary?today=${today()}`
+const txPath = (s: Summary) => `/api/money/transactions?from=${s.weeks[0].weekStart}&to=${s.weekEnd}`
+
+function Weeks({ weeks, budget }: { weeks: Summary['weeks']; budget: number | null }) {
+  const [picked, setPicked] = useState<string | null>(null)
+  const last = weeks[weeks.length - 1]
+  const sel = weeks.find((w) => w.weekStart === picked) ?? last
+  const max = Math.max(1, budget ?? 0, ...weeks.map((w) => w.spentCents))
+  const budgetText = budget === null ? '' : money(budget).replace(/\.00$/, '')
+  const summary = `Spending by week. ${weeks.map((w) => `Week of ${short(w.weekStart)}: ${money(w.spentCents)}`).join('. ')}.${budget === null ? '' : ` Weekly budget ${budgetText}.`}`
+  return (
+    <>
+      <div className={cn('relative mt-2 h-32', budget !== null && 'mr-12')}>
+        <div role="img" aria-label={summary} className="absolute inset-0 flex gap-1">
+          {weeks.map((w) => (
+            <div key={w.weekStart} onClick={() => setPicked(w.weekStart)} className="flex flex-1 cursor-pointer items-end justify-center">
+              <div
+                className={cn('w-full max-w-6 rounded-t', w === last ? 'bg-primary' : w === sel ? 'bg-muted-foreground/70' : 'bg-muted-foreground/30')}
+                style={{ height: `${(w.spentCents / max) * 100}%`, minHeight: w.spentCents ? 2 : 0 }}
+              />
+            </div>
+          ))}
+        </div>
+        {budget !== null && (
+          <div aria-hidden className="pointer-events-none absolute inset-x-0 border-t border-dashed border-muted-foreground" style={{ bottom: `${(budget / max) * 100}%` }}>
+            <span className="absolute left-full top-0 -translate-y-1/2 pl-1 text-[10px] tabular-nums text-muted-foreground">{budgetText}</span>
+          </div>
+        )}
+      </div>
+      <div aria-hidden className={cn('flex gap-1', budget !== null && 'mr-12')}>
+        {weeks.map((w, i) => (
+          <span key={w.weekStart} className="flex min-w-0 flex-1 justify-center whitespace-nowrap text-[10px] text-muted-foreground">
+            {(weeks.length - 1 - i) % 2 === 0 ? short(w.weekStart) : ''}
+          </span>
+        ))}
+      </div>
+      <p aria-live="polite" className="tabular-nums">
+        {sel === last ? 'This week' : `Week of ${short(sel.weekStart)}`}: <span className="font-medium">{money(sel.spentCents)}</span>
+      </p>
+      {budget !== null && <p className="text-xs text-muted-foreground">Dashed line is your weekly budget.</p>}
+    </>
+  )
+}
 
 export default function MoneyTab() {
-  const [summary, setSummary] = useState<Summary | null>(null)
-  const [txs, setTxs] = useState<Tx[]>([])
-  const [cats, setCats] = useState<Category[]>([])
+  const [summary, setSummary] = useState(() => cached<Summary>(summaryPath()))
+  const [txs, setTxs] = useState<Tx[] | null>(() => {
+    const s = cached<Summary>(summaryPath())
+    return s && cached<Tx[]>(txPath(s))
+  })
+  const [cats, setCats] = useState(() => cached<Category[]>('/api/money/categories') ?? [])
   const [loadError, setLoadError] = useState('')
-  const [open, setOpen] = useState(false)
+  const [all, setAll] = useState(false)
 
   const [kind, setKind] = useState<'expense' | 'income'>('expense')
   const [amount, setAmount] = useState('')
-  const [categoryId, setCategoryId] = useState('')
-  const [date, setDate] = useState(today())
+  const [categoryId, setCategoryId] = useState(() => localStorage.getItem('stacked.category') ?? '')
+  const [date, setDate] = useState<string | null>(null) // null = today
   const [note, setNote] = useState('')
   const [formError, setFormError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [added, setAdded] = useState('')
   const [firstBudget, setFirstBudget] = useState('')
   const [budgetError, setBudgetError] = useState('')
 
   const refresh = useCallback(async () => {
     try {
-      const [s, c] = await Promise.all([
-        api<Summary>(`/api/money/summary?today=${today()}`),
-        api<Category[]>('/api/money/categories'),
-      ])
-      const t = await api<Tx[]>(`/api/money/transactions?from=${s.weeks[0].weekStart}&to=${s.weekEnd}`)
+      const [s, c] = await Promise.all([api<Summary>(summaryPath()), api<Category[]>('/api/money/categories')])
+      const t = await api<Tx[]>(txPath(s))
       setSummary(s)
       setCats(c)
       setTxs(t)
@@ -65,22 +107,32 @@ export default function MoneyTab() {
   }, [refresh])
   useRefreshOnFocus(refresh)
 
+  // A remembered or deleted category that no longer exists counts as none.
+  const selected = cats.some((c) => String(c.id) === categoryId) ? categoryId : ''
+
   async function add(e: FormEvent) {
     e.preventDefault()
     const amountCents = toCents(amount)
+    const day = date ?? today()
+    setAdded('')
     if (amountCents === null) return setFormError('Enter an amount above $0.')
-    if (!date) return setFormError('Pick a date.')
+    if (!day) return setFormError('Pick a date.')
     setFormError('')
+    setSaving(true)
     try {
       await api('/api/money/transactions', {
         method: 'POST',
-        body: { kind, amountCents, categoryId: kind === 'expense' && categoryId ? Number(categoryId) : null, note: note.trim(), date },
+        body: { kind, amountCents, categoryId: kind === 'expense' && selected ? Number(selected) : null, note: note.trim(), date: day },
       })
+      if (kind === 'expense') localStorage.setItem('stacked.category', selected)
       setAmount('')
       setNote('')
+      setAdded(`Added ${money(amountCents)}`)
       await refresh()
     } catch (err) {
       setFormError((err as Error).message)
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -111,80 +163,97 @@ export default function MoneyTab() {
   const s = summary
   const catName = (id: number | null) => cats.find((c) => c.id === id)?.name ?? 'Uncategorized'
   const maxCat = Math.max(1, ...s.byCategory.map((c) => c.cents))
-  const maxWeek = Math.max(1, s.weeklyBudgetCents ?? 0, ...s.weeks.map((w) => w.spentCents))
+  const available = s.availableCents ?? 0
+  const pot = available + s.spentCents // budget plus carry
 
   return (
     <div className="flex flex-col gap-4">
-      {loadError && <p role="alert" className="text-sm text-destructive">{loadError}</p>}
-
-      <CheckIn onChange={refresh} />
+      <Alert>{loadError}</Alert>
 
       {s.weeklyBudgetCents === null ? (
         <Card className="p-4">
           <form onSubmit={setBudget} className="grid gap-3">
-            <p className="font-medium">Set a weekly budget to start tracking.</p>
-            <Input className="h-11" inputMode="decimal" placeholder="$50" aria-label="Weekly budget" value={firstBudget} onChange={(e) => setFirstBudget(e.target.value)} />
-            {budgetError && <p role="alert" className="text-sm text-destructive">{budgetError}</p>}
+            <label htmlFor="first-budget" className="font-medium">Set a weekly budget to start tracking.</label>
+            <Input id="first-budget" className="h-11" inputMode="decimal" placeholder="$50" value={firstBudget} onChange={(e) => setFirstBudget(e.target.value)} />
+            <Alert>{budgetError}</Alert>
             <Button type="submit" className="h-11">Set weekly budget</Button>
           </form>
         </Card>
       ) : (
-        <Card className="gap-1 p-4">
-          <p className="text-sm text-muted-foreground">
-            Left to spend · {short(s.weekStart)} – {short(s.weekEnd)}
+        <Card className="gap-2 p-4">
+          <p className="flex flex-wrap justify-between gap-x-2 text-muted-foreground">
+            <span>Left this week</span>
+            <span className="text-xs">{short(s.weekStart)} to {short(s.weekEnd)}</span>
           </p>
-          <p className={cn('text-4xl font-bold tracking-tight', (s.availableCents ?? 0) < 0 && 'text-destructive')}>
-            {money(s.availableCents ?? 0)}
-          </p>
-          <p className="text-sm text-muted-foreground">
-            {money(s.weeklyBudgetCents)} budget {s.carryCents < 0 ? '−' : '+'} {money(Math.abs(s.carryCents))} carried − {money(s.spentCents)} spent
-          </p>
-          <p className="text-sm text-muted-foreground">Income this week: {money(s.incomeCents)}</p>
-          <p className="text-sm text-muted-foreground">Saved so far: {money(s.savedCents)}</p>
+          <p className={cn('text-4xl font-semibold tracking-tight tabular-nums', available < 0 && 'text-destructive')}>{money(available)}</p>
+          <Bar value={s.spentCents} max={Math.max(1, pot)} label="Spent this week" />
+          <p className="tabular-nums">Spent {money(s.spentCents)} of {money(pot)}</p>
+          <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-muted-foreground">
+            {([['Carried', s.carryCents], ['Income', s.incomeCents], ['Saved so far', s.savedCents]] as const).map(([label, cents]) => (
+              <div key={label} className="flex gap-1">
+                <dt>{label}</dt>
+                <dd>{money(cents)}</dd>
+              </div>
+            ))}
+          </dl>
         </Card>
       )}
 
       <Card className="p-4">
         <form onSubmit={add} className="grid gap-3">
-          <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
-            {(['expense', 'income'] as const).map((k) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setKind(k)}
-                aria-pressed={kind === k}
-                className={cn('h-11 rounded-md text-sm font-medium capitalize', kind === k ? 'bg-background text-foreground shadow' : 'text-muted-foreground')}
-              >
-                {k}
-              </button>
-            ))}
-          </div>
-          <Input className="h-11" inputMode="decimal" placeholder="Amount" aria-label="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} />
-          {kind === 'expense' && (
-            <select className={select} aria-label="Category" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
-              <option value="">Uncategorized</option>
-              {cats.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
+          <Segmented label="Entry type" options={[['expense', 'Expense'], ['income', 'Income']] as const} value={kind} onChange={setKind} />
+          <Input className="h-14 text-center text-2xl font-semibold tabular-nums md:text-2xl" inputMode="decimal" placeholder="$0.00" aria-label="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          {kind === 'expense' && cats.length > 0 && (
+            <div role="group" aria-label="Category" className="flex flex-wrap gap-2">
+              {cats.map((c) => {
+                const on = selected === String(c.id)
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setCategoryId(on ? '' : String(c.id))}
+                    className={cn('h-11 max-w-full truncate rounded-full border px-4 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50', on ? 'border-primary bg-primary text-primary-foreground' : 'bg-card')}
+                  >
+                    {c.name}
+                  </button>
+                )
+              })}
+            </div>
           )}
-          <Input className="h-11" type="date" aria-label="Date" value={date} onChange={(e) => setDate(e.target.value)} />
-          <Input className="h-11" placeholder="Note (optional)" aria-label="Note" value={note} onChange={(e) => setNote(e.target.value)} />
-          {formError && <p role="alert" className="text-sm text-destructive">{formError}</p>}
-          <Button type="submit" className="h-11">Add {kind}</Button>
+          <details>
+            <summary className="flex h-11 cursor-pointer list-none items-center text-muted-foreground underline underline-offset-4 [&::-webkit-details-marker]:hidden">
+              {date && date !== today() ? `Dated ${short(date)}` : 'Add date or note'}
+            </summary>
+            <div className="grid gap-3">
+              <label className="grid gap-1 text-muted-foreground">
+                Date
+                <Input className="h-11 text-foreground" type="date" value={date ?? today()} onChange={(e) => setDate(e.target.value)} />
+              </label>
+              <label className="grid gap-1 text-muted-foreground">
+                Note (optional)
+                <Input className="h-11 text-foreground" value={note} onChange={(e) => setNote(e.target.value)} />
+              </label>
+            </div>
+          </details>
+          <Alert>{formError}</Alert>
+          <Button type="submit" className="h-12 text-base" disabled={saving}>{saving ? 'Saving…' : `Add ${kind}`}</Button>
+          <p role="status" className="text-center text-muted-foreground empty:hidden">{added}</p>
         </form>
       </Card>
 
+      <CheckIn onChange={refresh} />
+
       <Card className="p-4">
-        <h2 className="font-medium">Spending by category</h2>
+        <h2 className="font-medium">This week by category</h2>
         {s.byCategory.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No spending yet this week.</p>
+          <p className="text-muted-foreground">No spending yet this week.</p>
         ) : (
           s.byCategory.map((c) => (
             <div key={c.categoryId ?? 'none'} className="grid gap-1">
-              <div className="flex justify-between text-sm">
-                <span>{c.name}</span>
-                <span>{money(c.cents)}</span>
+              <div className="flex justify-between gap-2">
+                <span className="min-w-0 truncate">{c.name}</span>
+                <span className="tabular-nums">{money(c.cents)}</span>
               </div>
               <div className="h-2 rounded-full bg-muted">
                 <div className="h-2 rounded-full bg-primary" style={{ width: `${(c.cents / maxCat) * 100}%` }} />
@@ -194,59 +263,34 @@ export default function MoneyTab() {
         )}
       </Card>
 
-      <Card className="p-4">
+      <Card className="gap-2 p-4">
         <h2 className="font-medium">Last 8 weeks</h2>
-        <div className="relative mt-2 h-36">
-          {s.weeklyBudgetCents !== null && (
-            <div
-              className="absolute inset-x-0 border-t border-dashed border-muted-foreground"
-              style={{ bottom: `${(s.weeklyBudgetCents / maxWeek) * 100}%` }}
-              title="Weekly budget"
-            />
-          )}
-          <div className="absolute inset-0 flex items-end gap-1.5">
-            {s.weeks.map((w, i) => (
-              <div
-                key={w.weekStart}
-                className={cn('flex-1 rounded-t', i === s.weeks.length - 1 ? 'bg-primary' : 'bg-muted-foreground/40')}
-                style={{ height: `${(w.spentCents / maxWeek) * 100}%`, minHeight: w.spentCents ? 2 : 0 }}
-                title={money(w.spentCents)}
-              />
-            ))}
-          </div>
-        </div>
-        <div className="flex gap-1.5">
-          {s.weeks.map((w) => (
-            <span key={w.weekStart} className="flex-1 text-center text-[10px] text-muted-foreground">{short(w.weekStart)}</span>
-          ))}
-        </div>
-        {s.weeklyBudgetCents !== null && <p className="text-xs text-muted-foreground">Dashed line = weekly budget</p>}
+        <Weeks weeks={s.weeks} budget={s.weeklyBudgetCents} />
       </Card>
 
       <Card className="gap-1 p-4">
         <h2 className="font-medium">Recent entries</h2>
-        {txs.length === 0 && <p className="text-sm text-muted-foreground">Nothing logged yet.</p>}
-        {txs.map((t) => (
+        {txs?.length === 0 && <p className="text-muted-foreground">Nothing logged yet.</p>}
+        {(all ? txs : txs?.slice(0, 8))?.map((t) => (
           <div key={t.id} className="flex items-center gap-2">
             <div className="min-w-0 flex-1">
               <p className="truncate">{t.kind === 'income' ? 'Income' : catName(t.categoryId)}{t.note && ` · ${t.note}`}</p>
               <p className="text-xs text-muted-foreground">{short(t.date)}</p>
             </div>
-            <span className={cn('font-medium', t.kind === 'income' && 'text-green-500')}>
+            <span className={cn('font-medium tabular-nums', t.kind === 'income' && 'text-primary')}>
               {t.kind === 'income' ? '+' : '−'}{money(t.amountCents)}
             </span>
             <DeleteButton label="Delete entry" onDelete={() => remove(t.id)} />
           </div>
         ))}
+        {!all && (txs?.length ?? 0) > 8 && (
+          <Button variant="ghost" className="h-11" onClick={() => setAll(true)}>Show all</Button>
+        )}
       </Card>
 
-      <Card className="p-4">
-        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex h-11 items-center justify-between font-medium">
-          Budget &amp; categories
-          <ChevronDown className={cn('transition-transform', open && 'rotate-180')} />
-        </button>
-        {open && <Settings budgetCents={s.weeklyBudgetCents} categories={cats} onChange={refresh} />}
-      </Card>
+      <More title="Budget and categories">
+        <Settings budgetCents={s.weeklyBudgetCents} categories={cats} onChange={refresh} />
+      </More>
     </div>
   )
 }
