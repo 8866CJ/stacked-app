@@ -137,7 +137,9 @@ const buyOf = (f: { id: number; name: string }, own: Own[]): (Buy & Record<Store
     const o = own.find((x) => x.foodId === f.id && x.store === s), b = base[s]
     return {
       ...b, product: o?.product ?? b.product, size: o?.size ?? b.size, servings: o?.servings ?? b.servings, cents: o?.cents ?? b.cents,
-      per: o && o.cal !== null ? { cal: o.cal, protein: o.protein!, fat: o.fat!, carbs: o.carbs! } : b.per ?? { cal, protein, fat, carbs }, generic: !b.per && (!o || o.cal === null), upc: o?.upc ?? null, confirmedOn: o?.confirmedOn ?? null,
+      per: o && o.cal !== null ? { cal: o.cal, protein: o.protein!, fat: o.fat!, carbs: o.carbs! } : b.per ?? { cal, protein, fat, carbs }, generic: !b.per && (!o || o.cal === null), upc: o?.upc ?? null, 
+      // a baseline price only counts as real for the baseline product
+      confirmedOn: o?.confirmedOn ?? (o?.product ? null : b.checked ?? null),
     }
   }
   return { ...base, costco: merge('costco'), publix: merge('publix') }
@@ -533,15 +535,16 @@ food.get('/foods/:id/products', async (c) => {
 // CJ buys a different product: from the barcode or typed off the label
 food.put('/foods/:id/product', async (c) => {
   const db = c.env.DB, u = c.get('userId'), b = await json(c), f = await ownFood(db, u, id(c.req.param('id'))), s = store(b.store)
-  if (!buyOf(f, [])) bad('That food has no package.')
+  const now = buyOf(f, (await db.prepare(OWN).bind(u).all<Own>()).results)?.[s] ?? bad('That food has no package.')
   const upc = b.upc === null || b.upc === undefined ? null : typeof b.upc === 'string' && /^\d{8,14}$/.test(b.upc) ? b.upc : bad('A barcode is 8 to 14 digits.')
   const v = [text(b.product, 80, 'Product'), upc, typeof b.size === 'string' && b.size.trim().length <= 40 ? b.size.trim() : bad('Size must be 40 characters or less.'),
-    num(b.servings, 0.25, 1000, 'Servings per package'), num(b.cal, 0, 2000, 'Calories'), num(b.protein, 0, 200, 'Protein'), num(b.fat, 0, 200, 'Fat'), num(b.carbs, 0, 300, 'Carbs')]
+    num(b.servings, 0.25, 1000, 'Servings per package'), num(b.cal, 0, 2000, 'Calories'), num(b.protein, 0, 200, 'Protein'), num(b.fat, 0, 200, 'Fat'), num(b.carbs, 0, 300, 'Carbs'),
+    now.cents] // kept with the product, so a new baseline price can't land on it; still an estimate
   const cents = b.cents === undefined ? null : num(b.cents, 1, 100000, 'Price', true) // only sent when CJ typed it
   await db.batch([
-    db.prepare(`insert into food_products (user_id, food_id, store, product, upc, size, servings, cal, protein, fat, carbs) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    db.prepare(`insert into food_products (user_id, food_id, store, product, upc, size, servings, cal, protein, fat, carbs, price_cents) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       on conflict (user_id, food_id, store) do update set product = excluded.product, upc = excluded.upc, size = excluded.size, servings = excluded.servings,
-      cal = excluded.cal, protein = excluded.protein, fat = excluded.fat, carbs = excluded.carbs`).bind(u, f.id, s, ...v),
+      cal = excluded.cal, protein = excluded.protein, fat = excluded.fat, carbs = excluded.carbs, price_cents = excluded.price_cents`).bind(u, f.id, s, ...v),
     ...(cents === null ? [] : [setPrice(db, u, f.id, s, cents)]),
   ])
   await useStore(db, u, f, s, nyNow().date)
