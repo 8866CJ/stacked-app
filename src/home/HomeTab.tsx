@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type
 import { Check, ChevronRight, Plus, X } from 'lucide-react'
 import { api, cached, monday, money, toCents, today, useRefreshOnFocus } from '@/lib/api'
 import { queued, settled } from '@/lib/saves'
+import AchievementsCard from '@/achievements/AchievementsCard'
+import { openAchievements } from '@/achievements/store'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -411,6 +413,8 @@ export default function HomeTab({ onOpen }: { onOpen: (id: string, meal?: Meal) 
           </ul>
         </Card>
       </section>
+
+      <AchievementsCard onOpen={openAchievements} />
 
       {view.suggestion && (
         <Card className="gap-2 p-4">

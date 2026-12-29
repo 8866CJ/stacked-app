@@ -1,0 +1,22 @@
+/* Tier colours. Gold is the app's own --gold. Each is 4.5:1 or better on card and background, light and dark. */
+:root {
+  --tier-bronze: oklch(0.5 0.1 48);
+  --tier-silver: oklch(0.5 0.035 245);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --tier-bronze: oklch(0.72 0.11 55);
+    --tier-silver: oklch(0.82 0.03 245);
+  }
+}
+
+/* data-tier: 0 not earned yet, 1 to 3 the badge tiers, p for things without a tier */
+.medal { --tier: var(--muted-foreground); color: var(--tier); background: var(--muted); }
+.medal[data-tier='1'] { --tier: var(--tier-bronze); }
+.medal[data-tier='2'] { --tier: var(--tier-silver); }
+.medal[data-tier='3'] { --tier: var(--gold); }
+.medal[data-tier='p'] { --tier: var(--primary); }
+.medal:not([data-tier='0']) {
+  background: color-mix(in oklch, var(--tier) 12%, var(--card));
+  box-shadow: inset 0 0 0 2px var(--tier);
+}

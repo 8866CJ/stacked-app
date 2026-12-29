@@ -6,6 +6,7 @@ import prefs from './prefs.ts'
 import food from './food.ts'
 import goals from './goals.ts'
 import today from './today.ts'
+import achievements from './achievements.ts'
 import { quick, quickKey } from './quick.ts'
 import progress from './progress.ts'
 
@@ -21,6 +22,7 @@ app.route('/progress', progress)
 app.route('/food', food)
 app.route('/goals', goals)
 app.route('/today', today)
+app.route('/achievements', achievements)
 app.route('/quick-key', quickKey)
 app.route('/quick', quick)
 

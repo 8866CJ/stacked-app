@@ -13,6 +13,7 @@ import GymTab from './gym/GymTab'
 import MoneyTab from './money/MoneyTab'
 import ProgressTab from './progress/ProgressTab'
 import Settings from './settings/Settings'
+import UnlockPopup from './achievements/UnlockPopup'
 
 const tabs: { id: string; label: string; icon: LucideIcon }[] = [
   { id: 'home', label: 'Today', icon: House },
@@ -108,6 +109,7 @@ export default function App() {
         </div>
       </main>
 
+      {session && <UnlockPopup />}
       {settings && <Settings onClose={() => setSettings(false)} onUnit={() => setVersion((v) => v + 1)} />}
 
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t bg-card/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-lg">
