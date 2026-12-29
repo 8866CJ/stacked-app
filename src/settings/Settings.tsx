@@ -127,6 +127,7 @@ function Phone() {
           <li>Tap play and paste your key when it asks. Lost it? It's the Authorization value in any of your shortcuts.</li>
           <li>Add a Scriptable widget to your home screen, press and hold it, tap Edit Widget, and set Script to Stacked.</li>
           <li>To choose what it shows, type a name from the list below into Parameter.</li>
+          <li>Set When Interacting to Run Script. Then Ate it saves and updates the widget right there. Update Scriptable if the button still opens Shortcuts.</li>
         </ol>
         <Copy text={widgetScript(location.origin)} label="Copy widget script" />
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
@@ -134,7 +135,7 @@ function Phone() {
             <Fragment key={name}><dt className="font-medium">{name}</dt><dd className="text-muted-foreground">{what}</dd></Fragment>
           ))}
         </dl>
-        <p className="text-sm text-muted-foreground">Buttons run your shortcuts, so keep the names Ate it, Log spending and Log weight. iPhone decides when widgets refresh, so they can be a bit behind.</p>
+        <p className="text-sm text-muted-foreground">The other buttons run your shortcuts, so keep the names Log spending and Log weight. iPhone decides when widgets refresh, so they can be a bit behind.</p>
       </More>
     </div>
   )

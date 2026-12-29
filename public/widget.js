@@ -39,11 +39,20 @@ function bar(parent, value, max, width) {
 }
 function button(parent, text, url, main) {
   const b = parent.addStack()
-  b.url = url
+  if (url) b.url = url
   b.backgroundColor = main ? C.accent : C.chip
   b.cornerRadius = 10
   b.setPadding(8, 12, 8, 12)
   label(b, text, 13, { color: main ? C.onAccent : C.text, bold: true })
+  return b
+}
+// Scriptable 1.8 on iOS 17 has widget buttons: the tap runs this script and reloads the widget.
+// setAction keeps our own look. Older versions open the Shortcut instead.
+const canTap = (w) => typeof w.addButton === 'function'
+function ateButton(w, row) {
+  if (!canTap(w)) return void button(row, 'Ate it', runs('Ate it'), true)
+  if (typeof row.setAction !== 'function') return void row.addButton('Ate it', { id: 'ate' })
+  button(row, 'Ate it', null, true).setAction('Ate it', { id: 'ate' })
 }
 // The arc is dots along a circle (Scriptable paths have no arcs). The track is one stroke, so its see-through color doesn't pile up.
 function ring(share, px, line, on, off) {
@@ -87,18 +96,20 @@ const VIEWS = {
     }
     w.addSpacer()
     const c = d.money.availableCents
-    label(w, WORKOUT[d.workout.status] + '  ·  ' + dollars(c) + (c === null ? '' : c < 0 ? ' over' : ' left'), 12)
+    const status = WORKOUT[d.workout.status] + '  ·  ' + dollars(c) + (c === null ? '' : c < 0 ? ' over' : ' left')
+    label(w, d.note || status, 12, d.note ? { color: C.accent, bold: true } : {})
     w.addSpacer(8)
     const row = w.addStack()
     row.spacing = 8
-    if (m) button(row, 'Ate it', runs('Ate it'), true)
+    if (m) ateButton(w, row)
     button(row, 'Spent', runs('Log spending'))
     button(row, 'Weight', runs('Log weight'))
     row.addSpacer()
   },
   meals(w, d) {
     label(w, 'Today', 18, { bold: true })
-    label(w, `${num(d.food.eaten.cal)} of ${num(d.food.targets.cal)} cal, ${num(d.food.eaten.protein)} of ${num(d.food.targets.protein)} g protein`, 12, { color: C.quiet })
+    const totals = `${num(d.food.eaten.cal)} of ${num(d.food.targets.cal)} cal, ${num(d.food.eaten.protein)} of ${num(d.food.targets.protein)} g protein`
+    label(w, d.note || totals, 12, { color: d.note ? C.accent : C.quiet, bold: !!d.note })
     w.addSpacer(10)
     if (!d.food.meals.length) label(w, 'No meals planned. Open Stacked to plan your week.', 14, { lines: 3 })
     for (const m of d.food.meals) {
@@ -116,7 +127,7 @@ const VIEWS = {
     w.addSpacer()
     if (nextMeal(d)) {
       const row = w.addStack()
-      button(row, 'Ate it', runs('Ate it'), true)
+      ateButton(w, row)
       row.addSpacer()
     }
   },
@@ -124,13 +135,18 @@ const VIEWS = {
     const m = nextMeal(d)
     label(w, m ? m.title : 'Meals', 12, { color: C.quiet })
     w.addSpacer(2)
-    label(w, m ? m.name : noMeal(d), 17, { bold: true, lines: 3 })
+    label(w, m ? m.name : noMeal(d), 17, { bold: true, lines: m && canTap(w) ? 2 : 3 }) // the button needs the third line
     w.addSpacer()
     if (m) {
-      label(w, `${num(m.cal)} cal, ${num(m.protein)} g protein`, 11, { color: C.quiet })
-      w.addSpacer(2)
-      label(w, 'Tap when eaten', 12, { color: C.accent, bold: true })
-      w.url = runs('Ate it')
+      label(w, d.note || `${num(m.cal)} cal, ${num(m.protein)} g protein`, 11, { color: d.note ? C.accent : C.quiet, bold: !!d.note })
+      if (canTap(w)) {
+        w.addSpacer(4)
+        ateButton(w, w.addStack())
+      } else {
+        w.addSpacer(2)
+        label(w, 'Tap when eaten', 12, { color: C.accent, bold: true })
+        w.url = runs('Ate it')
+      }
     }
   },
   workout(w, d) {
@@ -293,20 +309,51 @@ async function load(origin, key) {
   throw new Error("Couldn't load. Check your connection.")
 }
 
+// The widget is drawn again by a separate run after a tap, so what happened is left in a file for it.
+const noteFile = (fm) => fm.joinPath(fm.documentsDirectory(), 'stacked-note.json')
+async function markAte(origin, key) {
+  const req = new Request(origin + '/api/quick/ate')
+  req.method = 'POST'
+  req.headers = { Authorization: 'Bearer ' + key }
+  req.timeoutInterval = 10
+  let reply = ''
+  try {
+    reply = await req.loadString()
+  } catch {
+    // offline: the status check below covers it
+  }
+  const saved = req.response && req.response.statusCode === 200
+  const text = !saved ? "Couldn't save. Try again." : reply.startsWith('Already marked') ? reply : ''
+  const fm = FileManager.local()
+  fm.writeString(noteFile(fm), JSON.stringify({ at: Date.now(), text }))
+}
+function note() {
+  const fm = FileManager.local()
+  try {
+    const n = fm.fileExists(noteFile(fm)) && JSON.parse(fm.readString(noteFile(fm)))
+    return n && Date.now() - n.at < 2 * 60 * 1000 ? n.text : ''
+  } catch {
+    return '' // unreadable file: no line
+  }
+}
+
 const PREVIEWS = [['Today (medium)', 'today', 'medium', 'presentMedium'], ['Meals (large)', 'meals', 'large', 'presentLarge'], ['Meal (small)', 'meal', 'small', 'presentSmall'], ['Workout (small)', 'workout', 'small', 'presentSmall'], ['Money (small)', 'money', 'small', 'presentSmall'], ['Protein (small)', 'protein', 'small', 'presentSmall']]
 
 module.exports.run = async (origin) => {
-  const inApp = config.runsInApp
+  const tapped = args.widgetAction?.id === 'ate' // the widget's own button, never a normal refresh
+  const inApp = config.runsInApp && !tapped
   let key = Keychain.contains(KEY) ? Keychain.get(KEY) : null
   if (!key && inApp) key = await askKey()
   let data = null, problem = 'Open Scriptable and tap this script once to add your key.'
+  if (tapped && key) await markAte(origin, key)
   while (key && !data) {
     try {
       data = await load(origin, key)
+      data.note = note()
     } catch (e) {
       const wrong = e.message === 'KEY'
-      problem = wrong ? 'Your key stopped working. Open Scriptable and tap this script to add the new one.' : e.message
-      if (wrong) Keychain.remove(KEY)
+      problem = wrong ? 'Your key stopped working. Open Scriptable and tap this script to add the new one.' : note() || e.message
+      if (wrong && !tapped) Keychain.remove(KEY) // the redraw after a tap finds out and says why
       key = wrong && inApp ? await askKey('That key did not work.') : null
     }
   }
@@ -322,7 +369,7 @@ module.exports.run = async (origin) => {
   }
   const w = data ? build(data, config.widgetFamily, (args.widgetParameter || '').trim().toLowerCase()) : message(problem, config.widgetFamily)
   if (!w.url) w.url = origin
-  w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000)
-  Script.setWidget(w)
+  w.refreshAfterDate = new Date(Date.now() + (note() ? 2 : 15) * 60 * 1000)
+  if (!tapped || config.widgetFamily) Script.setWidget(w)
   Script.complete()
 }
