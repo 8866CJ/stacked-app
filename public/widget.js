@@ -51,8 +51,10 @@ function button(parent, text, url, main) {
 // Scriptable 1.8 on iOS 17 has widget buttons: the tap runs this script and reloads the widget.
 // setAction keeps our own look. Older versions open the Shortcut instead.
 const canTap = (w) => typeof w.addButton === 'function'
+let hasButton = false // a url on the widget overrides Run Script, so a widget with a real button gets none
 function ateButton(w, row) {
   if (!canTap(w)) return void button(row, 'Ate it', runs(SHORTCUT.ate), true)
+  hasButton = true
   if (typeof row.setAction !== 'function') return void row.addButton('Ate it', { id: 'ate' })
   button(row, 'Ate it', null, true).setAction('Ate it', { id: 'ate' })
 }
@@ -230,6 +232,7 @@ const LOCK = {
 const DEFAULT = { small: 'meal', medium: 'today', large: 'meals', extraLarge: 'meals', extraLargePortrait: 'meals' }
 
 function build(d, family, wanted) {
+  hasButton = false
   const w = new ListWidget()
   const view = Object.hasOwn(VIEWS, wanted) ? wanted : null // not 'constructor' and friends
   if (LOCK[family]) LOCK[family](w, d, view)
@@ -325,7 +328,9 @@ async function markAte(origin, key) {
     // offline: the status check below covers it
   }
   const saved = req.response && req.response.statusCode === 200
-  const text = !saved ? "Couldn't save. Try again." : reply.startsWith('Already marked') ? reply : ''
+  const status = req.response && req.response.statusCode
+  // every tap leaves a line, so it's clear the button worked
+  const text = saved ? reply.split(/[:.]/)[0] + '.' : status === 401 ? 'Key problem. Tap the script in Scriptable.' : `Couldn't save${status ? ` (${status})` : ''}. Try again.`
   const fm = FileManager.local()
   fm.writeString(noteFile(fm), JSON.stringify({ at: Date.now(), text }))
 }
@@ -370,7 +375,7 @@ module.exports.run = async (origin) => {
     return Script.complete()
   }
   const w = data ? build(data, config.widgetFamily, (args.widgetParameter || '').trim().toLowerCase()) : message(problem, config.widgetFamily)
-  if (!w.url) w.url = origin
+  if (!w.url && !hasButton) w.url = origin
   w.refreshAfterDate = new Date(Date.now() + (note() ? 2 : 15) * 60 * 1000)
   if (!tapped || config.widgetFamily) Script.setWidget(w)
   Script.complete()
