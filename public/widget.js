@@ -58,6 +58,18 @@ function ateButton(w, row) {
   if (typeof row.setAction !== 'function') return void row.addButton('Ate it', { id: 'ate' })
   button(row, 'Ate it', null, true).setAction('Ate it', { id: 'ate' })
 }
+// Widgets can't animate a tap, so the redraw makes it obvious: a filled badge with what just happened.
+function badge(parent, d) {
+  const b = parent.addStack()
+  b.centerAlignContent()
+  b.backgroundColor = d.noteOk ? C.accent : C.chip
+  b.cornerRadius = 9
+  b.setPadding(2, 7, 2, 9)
+  const color = d.noteOk ? C.onAccent : C.text
+  icon(b, d.noteOk ? 'checkmark' : 'exclamationmark.triangle.fill', 11, color)
+  b.addSpacer(5)
+  label(b, d.note, 12, { color, bold: true })
+}
 // Stacked can't tell a widget to redraw, but the widget's own buttons can: Undo right after a tap, otherwise refresh.
 function sideButton(w, row, d, small) {
   if (!canTap(w) || typeof row.setAction !== 'function') return
@@ -114,8 +126,9 @@ const VIEWS = {
     w.addSpacer()
     const c = d.money.availableCents
     const status = WORKOUT[d.workout.status] + '  ·  ' + dollars(c) + (c === null ? '' : c < 0 ? ' over' : ' left')
-    label(w, d.note || status, 12, d.note ? { color: C.accent, bold: true } : {})
-    w.addSpacer(8)
+    if (d.note) badge(w, d)
+    else label(w, status, 12)
+    w.addSpacer(d.note ? 5 : 8)
     const row = w.addStack()
     row.spacing = 8
     if (m) ateButton(w, row)
@@ -127,8 +140,9 @@ const VIEWS = {
   meals(w, d) {
     label(w, 'Today', 18, { bold: true })
     const totals = `${num(d.food.eaten.cal)} of ${num(d.food.targets.cal)} cal, ${num(d.food.eaten.protein)} of ${num(d.food.targets.protein)} g protein`
-    label(w, d.note || totals, 12, { color: d.note ? C.accent : C.quiet, bold: !!d.note })
-    w.addSpacer(10)
+    if (d.note) badge(w, d)
+    else label(w, totals, 12, { color: C.quiet })
+    w.addSpacer(d.note ? 6 : 10)
     if (!d.food.meals.length) label(w, 'No meals planned. Open Stacked to plan your week.', 14, { lines: 3 })
     for (const m of d.food.meals) {
       const row = w.addStack()
@@ -156,7 +170,8 @@ const VIEWS = {
     label(w, m ? m.name : noMeal(d), 17, { bold: true, lines: m && canTap(w) ? 2 : 3 }) // the button needs the third line
     w.addSpacer()
     if (m) {
-      label(w, d.note || `${num(m.cal)} cal, ${num(m.protein)} g protein`, 11, { color: d.note ? C.accent : C.quiet, bold: !!d.note })
+      if (d.note) badge(w, d)
+      else label(w, `${num(m.cal)} cal, ${num(m.protein)} g protein`, 11, { color: C.quiet })
       if (canTap(w)) {
         w.addSpacer(4)
         const row = w.addStack()
@@ -169,7 +184,7 @@ const VIEWS = {
         w.url = runs(SHORTCUT.ate)
       }
     } else if (canTap(w)) {
-      if (d.note) label(w, d.note, 11, { color: C.accent, bold: true })
+      if (d.note) badge(w, d)
       w.addSpacer(4)
       sideButton(w, w.addStack(), d, true)
     }
@@ -328,7 +343,7 @@ async function load(origin, key) {
   }
   try {
     const saved = fm.fileExists(file) && JSON.parse(fm.readString(file))
-    if (saved && saved.date === date) return saved.data
+    if (saved && saved.date === date) return { ...saved.data, offline: true }
   } catch {
     // unreadable copy: same as none
   }
@@ -351,18 +366,21 @@ async function send(origin, key, action) {
   const saved = req.response && req.response.statusCode === 200
   const status = req.response && req.response.statusCode
   // every tap leaves a line, so it's clear the button worked
-  const text = saved ? reply.split(/[:.]/)[0] + '.' : status === 401 ? 'Key problem. Tap the script in Scriptable.' : `Couldn't save${status ? ` (${status})` : ''}. Try again.`
-  const fm = FileManager.local()
-  fm.writeString(noteFile(fm), JSON.stringify({ at: Date.now(), text, undo: saved && action === 'ate' }))
+  const text = saved ? (reply.startsWith('Already') ? 'Already marked' : reply.split(/[:.]/)[0].replace('After-school snack', 'Snack')) : status === 401 ? 'Key problem' : `Couldn't save${status ? ` (${status})` : ''}`
+  leaveNote(text, saved, saved && action === 'ate')
 }
-// { text } for 2 minutes after a tap, { undo } for 10
+function leaveNote(text, ok, undo) {
+  const fm = FileManager.local()
+  fm.writeString(noteFile(fm), JSON.stringify({ at: Date.now(), text, ok, undo }))
+}
+// { text, ok } for 2 minutes after a tap, { undo } for 10
 function lastTap() {
   const fm = FileManager.local()
   try {
     const n = fm.fileExists(noteFile(fm)) && JSON.parse(fm.readString(noteFile(fm))), age = n ? Date.now() - n.at : Infinity
-    return { text: age < 2 * 60e3 ? n.text : '', undo: age < 10 * 60e3 && !!n.undo }
+    return { text: age < 2 * 60e3 ? n.text : '', ok: !!(n && n.ok), undo: age < 10 * 60e3 && !!n.undo }
   } catch {
-    return { text: '', undo: false } // unreadable file: no line
+    return { text: '', ok: false, undo: false } // unreadable file: no line
   }
 }
 
@@ -379,8 +397,10 @@ module.exports.run = async (origin) => {
   while (key && !data) {
     try {
       data = await load(origin, key)
+      if (action === 'refresh') leaveNote(data.offline ? 'Offline' : 'Updated ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }), !data.offline, false)
       const last = lastTap()
       data.note = last.text
+      data.noteOk = last.ok
       data.canUndo = last.undo && data.food.meals.some((m) => m.eaten)
     } catch (e) {
       const wrong = e.message === 'KEY'
