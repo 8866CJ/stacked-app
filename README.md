@@ -25,7 +25,7 @@ npx wrangler d1 migrations apply stacked --local
 npm run dev
 ```
 
-Logic checks: `node worker/budget.check.ts`, `node worker/program.check.ts`, `node worker/food.check.ts`, `node worker/goals.check.ts`, `node worker/mealplan.check.ts`, `node worker/today.check.ts`, `node src/progress/trend.check.ts`.
+Logic checks: `node worker/budget.check.ts`, `node worker/program.check.ts`, `node worker/food.check.ts`, `node worker/goals.check.ts`, `node worker/mealplan.check.ts`, `node worker/today.check.ts`, `node worker/recipes.check.ts`, `node src/food/amount.check.ts`, `node src/food/share.check.ts`, `node src/progress/trend.check.ts`.
 
 Exercise data by [RepDB](https://repdb.co) (repdb.co). It isn't in this repo (license); run `npm run import-exercises` to load it into D1.
 

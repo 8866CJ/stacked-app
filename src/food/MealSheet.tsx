@@ -121,11 +121,12 @@ export default function MealSheet({ meal, title, day, foods, recipes, error: tab
         </>
       )}
       <Alert>{error || tabError}</Alert>
-      {made.map((x) => <RecipeHow key={x.id} recipe={x} />)}
 
       <More title={summary ? 'Swap meal' : 'Pick a meal'} open={!summary}>
         {weekend ? [eatingOut, home] : [home, eatingOut]}
       </More>
+
+      {made.map((x) => <RecipeHow key={x.id} recipe={x} foods={foods} portions={items.filter((i) => i.recipe === x.id)} />)}
 
       <More title="Edit items">
         {items.map((i) => (

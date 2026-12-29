@@ -1,10 +1,10 @@
 // Grocery list formats. Pure functions, no '@/' imports, so node can run share.check.ts.
+import { amount } from './amount.ts'
+
 export type ShareItem = { store: 'costco' | 'publix'; checked: boolean; name: string; serving: string; servings: number; costCents: number }
 
 export const STORES = [['costco', 'Costco'], ['publix', 'Publix']] as const
 
-const qty = (n: number) => String(Math.round(n * 10) / 10)
-export const amount = (i: Pick<ShareItem, 'serving' | 'servings'>) => (i.servings === 1 ? i.serving : `${i.serving}, ${qty(i.servings)} servings`)
 
 export const pick = <T extends ShareItem>(items: T[], onlyLeft: boolean) => (onlyLeft ? items.filter((i) => !i.checked) : items)
 const totalCents = (items: ShareItem[]) => items.reduce((a, i) => a + i.costCents, 0)
@@ -18,7 +18,7 @@ export function toText(items: ShareItem[]) {
 }
 
 // One item per line, which is all AnyList documents for pasting. The amount goes last in
-// parentheses so a serving count is not mistaken for a number of packages.
+// parentheses so "21 cups" is not mistaken for 21 packages.
 export const toAnyList = (items: ShareItem[]) => items.map((i) => oneLine(`${i.name} (${amount(i)})`)).join('\n')
 
 function cell(v: string | number) {

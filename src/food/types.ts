@@ -23,6 +23,8 @@ export type Recipe = {
   components: { food: string; servings: number }[]
   pantry: string[]
   steps: string[]
+  tips: string[]
+  ahead: string
   minutes: number
   source?: { name: string; url: string }
   cal: number

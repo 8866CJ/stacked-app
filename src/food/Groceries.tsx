@@ -5,7 +5,8 @@ import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Alert, Bar, Segmented, Sheet } from '@/components/ui/kit'
 import { cn } from '@/lib/utils'
-import { amount, pick, STORES, toAnyList, toCsv, toJson, toText } from './share'
+import { amount } from './amount'
+import { pick, STORES, toAnyList, toCsv, toJson, toText } from './share'
 import { fmtDay, type Food } from './types'
 
 type Item = { foodId: number; store: 'costco' | 'publix'; checked: boolean; name: string; serving: string; servings: number; costCents: number; myCostCents: number }

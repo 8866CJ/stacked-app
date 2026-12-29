@@ -11,12 +11,12 @@ assert.deepStrictEqual(pick(all, false), all)
 assert.deepStrictEqual(pick([odd], true), [])
 
 // amounts stay servings, never a bare count in front of the name
-assert.strictEqual(toAnyList([milk]), 'Milk 2% (1 cup, 21 servings)')
+assert.strictEqual(toAnyList([milk]), 'Milk 2% (21 cups)')
 assert.strictEqual(toAnyList([{ ...milk, name: 'Two\nlines', servings: 1 }]), 'Two lines (1 cup)')
 assert.strictEqual(toAnyList(all).split('\n').length, 2)
 
 // total matches the items included, empty stores are left out
-assert.strictEqual(toText([milk]), "Parents' list\n\nCostco\nMilk 2%: 1 cup, 21 servings\n\nEst. total $4.20")
+assert.strictEqual(toText([milk]), "Parents' list\n\nCostco\nMilk 2%: 21 cups\n\nEst. total $4.20")
 assert.ok(toText(all).endsWith('Est. total $6.19'))
 
 // quoting and formula protection

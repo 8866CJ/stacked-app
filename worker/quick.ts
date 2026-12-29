@@ -73,7 +73,8 @@ quick.get('/widget', async (c) => {
   return c.json({ ...t, nextText: nextText(t) })
 })
 
-quick.post('/ate', async (c) => {
+// GET works too: it needs the key anyway, and Shortcuts starts new requests as GET.
+quick.on(['GET', 'POST'], '/ate', async (c) => {
   const db = c.env.DB, u = c.get('userId'), { date, minutes } = nyNow()
   const { meals } = await getDay(db, u, date)
   if (!meals.length) return c.text('No meals planned today. Open Stacked to plan your week.')
@@ -109,3 +110,7 @@ quick.post('/spend', async (c) => {
   const left = moneyLeft((await getToday(db, u, date)).money.availableCents)
   return c.text(`Logged ${dollars(cents)}.${left && ` ${left}.`}`)
 })
+
+// Anything else is a shortcut set up slightly wrong, so say what to change.
+quick.all('*', (c) =>
+  /\/(weight|spend)$/.test(c.req.path) ? c.text('In this shortcut, open Get Contents of URL and set the Method to POST.', 405) : c.text('That address is not right. Copy it again from Stacked, under Set up iPhone buttons.', 404))
