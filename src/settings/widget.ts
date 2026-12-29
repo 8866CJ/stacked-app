@@ -5,10 +5,10 @@ req.headers = { Authorization: ${JSON.stringify('Bearer ' + key)} }
 req.timeoutInterval = 15
 const w = new ListWidget()
 w.url = ${JSON.stringify(origin)}
-w.backgroundColor = Color.dynamic(new Color('#ffffff'), new Color('#141a16'))
-const text = Color.dynamic(new Color('#111814'), new Color('#f1f5f2'))
-const quiet = Color.dynamic(new Color('#56605a'), new Color('#a9b3ac'))
-const green = Color.dynamic(new Color('#0b7a43'), new Color('#4fd58b'))
+w.backgroundColor = Color.dynamic(new Color('#ffffff'), new Color('#171717'))
+const text = Color.dynamic(new Color('#171717'), new Color('#f5f5f5'))
+const quiet = Color.dynamic(new Color('#5c5c5c'), new Color('#adadad'))
+const accent = Color.dynamic(new Color('#b54708'), new Color('#ff8142'))
 const add = (s, font, color, lines) => {
   const t = w.addText(s)
   t.font = font
@@ -23,7 +23,7 @@ try {
   add(next ? 'Next: ' + next.title.toLowerCase() : 'Meals', Font.mediumSystemFont(12), quiet)
   add(next ? next.name : d.food.meals.length ? 'All done' : 'Nothing planned', Font.semiboldSystemFont(16), text, 2)
   w.addSpacer()
-  add(Math.round(d.food.eaten.protein) + ' of ' + Math.round(d.food.targets.protein) + ' g protein', Font.systemFont(12), green)
+  add(Math.round(d.food.eaten.protein) + ' of ' + Math.round(d.food.targets.protein) + ' g protein', Font.systemFont(12), accent)
   const status = { active: 'Workout in progress', done: 'Workout done', rest: 'Rest day', 'week-done': 'Workouts done this week', due: 'Workout today' }
   add(status[d.workout.status], Font.systemFont(12), text)
   if (d.money.availableCents !== null) add('$' + (Math.abs(d.money.availableCents) / 100).toFixed(2) + (d.money.availableCents < 0 ? ' over' : ' left'), Font.systemFont(12), text)

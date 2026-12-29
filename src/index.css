@@ -39,19 +39,19 @@
 :root {
     color-scheme: light dark;
     --radius: 0.75rem;
-    --background: oklch(0.972 0.005 155);
-    --foreground: oklch(0.2 0.012 155);
+    --background: oklch(0.972 0 0);
+    --foreground: oklch(0.2 0 0);
     --card: oklch(1 0 0);
-    --muted: oklch(0.945 0.007 155);
-    --primary: oklch(0.5 0.125 155);
-    --border: oklch(0.905 0.008 155);
-    --input: oklch(0.86 0.01 155);
-    --ring: oklch(0.6 0.12 155);
-    --destructive: oklch(0.55 0.21 27);
-    --accent: oklch(0.94 0.04 155);
-    --muted-foreground: oklch(0.47 0.015 155);
-    --primary-foreground: oklch(0.99 0.005 155);
-    --accent-foreground: oklch(0.36 0.09 155);
+    --muted: oklch(0.945 0 0);
+    --primary: oklch(0.55 0.165 45);
+    --border: oklch(0.905 0 0);
+    --input: oklch(0.86 0 0);
+    --ring: oklch(0.65 0.16 45);
+    --destructive: oklch(0.52 0.215 18);
+    --accent: oklch(0.93 0.045 45);
+    --muted-foreground: oklch(0.47 0 0);
+    --primary-foreground: oklch(0.99 0 0);
+    --accent-foreground: oklch(0.4 0.11 45);
     --card-foreground: var(--foreground);
     --popover-foreground: var(--foreground);
     --secondary-foreground: var(--foreground);
@@ -61,19 +61,19 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: oklch(0.155 0.008 155);
-    --foreground: oklch(0.965 0.005 155);
-    --card: oklch(0.21 0.01 155);
-    --muted: oklch(0.275 0.012 155);
-    --primary: oklch(0.79 0.165 155);
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.965 0 0);
+    --card: oklch(0.21 0 0);
+    --muted: oklch(0.275 0 0);
+    --primary: oklch(0.74 0.18 45);
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 18%);
-    --ring: oklch(0.65 0.13 155);
-    --destructive: oklch(0.72 0.18 22);
-    --accent: oklch(0.3 0.05 155);
-    --muted-foreground: oklch(0.74 0.012 155);
-    --primary-foreground: oklch(0.19 0.03 155);
-    --accent-foreground: oklch(0.87 0.12 155);
+    --ring: oklch(0.65 0.15 45);
+    --destructive: oklch(0.7 0.19 14);
+    --accent: oklch(0.3 0.06 45);
+    --muted-foreground: oklch(0.74 0 0);
+    --primary-foreground: oklch(0.16 0 0);
+    --accent-foreground: oklch(0.87 0.09 45);
     --card-foreground: var(--foreground);
     --popover-foreground: var(--foreground);
     --secondary-foreground: var(--foreground);
