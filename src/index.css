@@ -7,6 +7,7 @@
 @custom-variant dark (@media (prefers-color-scheme: dark));
 
 @theme inline {
+    --color-gold: var(--gold);
     --font-heading: var(--font-sans);
     --font-sans: 'Geist Variable', sans-serif;
     --color-ring: var(--ring);
@@ -39,6 +40,7 @@
 :root {
     color-scheme: light dark;
     --radius: 0.75rem;
+    --gold: oklch(0.52 0.11 80);
     --background: oklch(0.972 0 0);
     --foreground: oklch(0.2 0 0);
     --card: oklch(1 0 0);
@@ -61,6 +63,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
+    --gold: oklch(0.83 0.15 88);
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.965 0 0);
     --card: oklch(0.21 0 0);
@@ -106,14 +109,70 @@ dialog.sheet {
   overscroll-behavior: contain;
 }
 dialog.sheet[open] {
-  animation: sheet-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: sheet-in 0.26s var(--ease-snap);
+}
+dialog.sheet[open]::backdrop {
+  animation: fade-in 0.2s ease-out;
+}
+dialog.sheet[data-closing] {
+  animation: sheet-out 0.16s ease-in forwards;
+}
+dialog.sheet[data-closing]::backdrop {
+  animation: fade-in 0.16s ease-in reverse forwards;
 }
 dialog.sheet::backdrop {
   background: oklch(0 0 0 / 50%);
 }
-@keyframes sheet-in {
-  from { transform: translateY(100%); }
+
+/* ---- Type scale: six styles, nothing else ---- */
+@utility type-display { font-size: 2.5rem; line-height: 2.75rem; font-weight: 650; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+@utility type-title { font-size: 1.625rem; line-height: 2rem; font-weight: 650; letter-spacing: -0.022em; }
+@utility type-heading { font-size: 1.1875rem; line-height: 1.5rem; font-weight: 600; letter-spacing: -0.012em; }
+@utility type-body { font-size: 1rem; line-height: 1.5rem; }
+@utility type-label { font-size: 0.9375rem; line-height: 1.25rem; font-weight: 500; }
+@utility type-caption { font-size: 0.8125rem; line-height: 1.125rem; }
+
+/* ---- Motion: quick and snappy. Transform and opacity only. ---- */
+:root {
+  --ease-snap: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-pop: cubic-bezier(0.3, 1.5, 0.5, 1);
 }
+/* Press feedback for anything tappable that isn't a <Button> */
+@utility press {
+  transition: transform 0.12s var(--ease-snap), background-color 0.15s;
+  &:active:not(:disabled) { transform: scale(0.975); background-color: color-mix(in oklch, var(--muted) 60%, transparent); }
+}
+/* Content arriving: a tab, a card, a result line */
+@utility enter { animation: enter 0.22s var(--ease-snap) backwards; }
+/* A list whose rows arrive one after another (first 8) */
+@utility stagger {
+  & > * { animation: enter 0.24s var(--ease-snap) backwards; }
+  & > :nth-child(2) { animation-delay: 25ms; }
+  & > :nth-child(3) { animation-delay: 50ms; }
+  & > :nth-child(4) { animation-delay: 75ms; }
+  & > :nth-child(5) { animation-delay: 100ms; }
+  & > :nth-child(6) { animation-delay: 125ms; }
+  & > :nth-child(7) { animation-delay: 150ms; }
+  & > :nth-child(n + 8) { animation-delay: 175ms; }
+}
+@utility pop { animation: pop 0.26s var(--ease-pop); }
+@utility shake { animation: shake 0.3s ease-out; }
+/* Skeletons wait a moment, so a fast answer never flashes one */
+@utility skeleton {
+  border-radius: var(--radius-md);
+  background: linear-gradient(90deg, var(--muted) 30%, color-mix(in oklch, var(--muted), var(--foreground) 7%) 50%, var(--muted) 70%) 0 0 / 300% 100%;
+  animation: fade-in 0.2s 0.12s backwards, shimmer 1.4s linear infinite;
+}
+@keyframes sheet-in { from { transform: translateY(100%); } }
+@keyframes sheet-out { to { transform: translateY(100%); } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes enter { from { opacity: 0; transform: translateY(6px); } }
+@keyframes pop { from { transform: scale(0.6); } }
+@keyframes shake { 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@keyframes burst { from { opacity: 1; transform: rotate(var(--a)) translateY(-4px) scale(1); } to { opacity: 0; transform: rotate(var(--a)) translateY(-34px) scale(0.3); } }
+@keyframes glow { 40% { box-shadow: 0 0 0 5px color-mix(in oklch, var(--primary) 35%, transparent); } }
+
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after, ::backdrop {
     animation-duration: 0.01ms !important;

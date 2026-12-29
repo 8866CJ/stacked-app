@@ -1,10 +1,26 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '@/lib/api'
-import { Alert, More } from '@/components/ui/kit'
+import { Alert, Loading, More, Skeleton } from '@/components/ui/kit'
 import { cn } from '@/lib/utils'
-import type { HowTo, PlanExercise } from './units'
+import { idle, queued, type HowTo, type PlanExercise } from './units'
 
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+/** Small picture in a fixed grey box; fades in when it arrives. */
+export const Thumb = ({ src }: { src?: string | null }) => (
+  <span className="size-12 shrink-0 overflow-hidden rounded-lg bg-muted">
+    {src && (
+      <img
+        key={src}
+        src={src}
+        alt=""
+        ref={(el) => { if (el?.complete) el.classList.remove('opacity-0') }} // already cached: no fade
+        onLoad={(ev) => ev.currentTarget.classList.remove('opacity-0')}
+        className="size-full object-contain opacity-0 transition-opacity duration-200"
+      />
+    )}
+  </span>
+)
 
 // Both pictures stay mounted and stacked; only the peak one fades over the start one, so nothing ever flashes.
 // Reduced motion shows both side by side. Give it a key per exercise so the load state resets.
@@ -42,17 +58,17 @@ export function Pictures({ images: [start, peak], name, compact }: { images: str
     )
   return (
     <div className={cn('relative mx-auto aspect-square w-full overflow-hidden rounded-xl bg-muted', compact ? 'max-w-40' : 'max-w-72')}>
-      {img(start, `${name} demonstration`, setStartOk, 'absolute inset-0 size-full')}
+      {img(start, `${name} demonstration`, setStartOk, cn('absolute inset-0 size-full transition-opacity duration-200', !startOk && 'opacity-0'))}
       {peak && !broken && img(peak, '', setPeakOk, cn('absolute inset-0 size-full transition-opacity duration-[350ms]', run && up ? 'opacity-100' : 'opacity-0'), () => setBroken(true))}
     </div>
   )
 }
 
 export function Steps({ howTo }: { howTo: HowTo | null }) {
-  if (!howTo) return <p className="text-sm text-muted-foreground">No how-to for this one yet.</p>
+  if (!howTo) return <p className="type-caption text-muted-foreground">No how-to for this one yet.</p>
   return (
-    <div className="flex flex-col gap-2 text-sm">
-      {howTo.muscles.length > 0 && <p className="text-muted-foreground">Works: {howTo.muscles.join(', ')}</p>}
+    <div className="type-body flex flex-col gap-2">
+      {howTo.muscles.length > 0 && <p className="type-caption text-muted-foreground">Works: {howTo.muscles.join(', ')}</p>}
       <ol className="list-decimal space-y-1 pl-5">
         {howTo.instructions.map((s, n) => <li key={n}>{s}</li>)}
       </ol>
@@ -68,41 +84,62 @@ export function Steps({ howTo }: { howTo: HowTo | null }) {
 type Option = { exerciseId: string; name: string; equipment?: string; image: string | null }
 type Swaps = { current: string | null; default: Option; candidates: Option[] }
 
-export function SwapList({ e, onSwapped }: { e: PlanExercise; onSwapped: () => Promise<void> }) {
+export function SwapList({ e, onSwapped }: { e: PlanExercise; onSwapped: () => Promise<unknown> }) {
+  const url = `/api/gym/swaps/${e.slot}`
   const [data, setData] = useState<Swaps | null>(null)
   const [error, setError] = useState('')
+  const tap = useRef(0)
+  const saved = useRef<string | null>(null) // what the server has
 
   useEffect(() => {
-    api<Swaps>(`/api/gym/swaps/${e.slot}`).then(setData, (err: Error) => setError(err.message))
-  }, [e.slot])
-  async function pick(exerciseId: string | null) {
-    try {
-      await api(`/api/gym/swaps/${e.slot}`, { method: 'PUT', body: { exerciseId } })
-      setData((d) => d && { ...d, current: exerciseId })
-      setError('')
-      await onSwapped()
-    } catch (err) {
-      setError((err as Error).message)
-    }
+    idle()
+      .then(() => api<Swaps>(url))
+      .then((d) => { saved.current = d.current; setData(d) }, (err: Error) => setError(err.message))
+  }, [url])
+
+  // The label moves on the tap; saves go out in tap order and only the last one reloads or rolls back.
+  function pick(exerciseId: string | null) {
+    const n = ++tap.current
+    const show = (current: string | null) => setData((d) => d && { ...d, current })
+    show(exerciseId)
+    setError('')
+    queued(async () => {
+      await api(url, { method: 'PUT', body: { exerciseId } })
+      saved.current = exerciseId
+    }).then(
+      () => { if (n === tap.current) onSwapped() },
+      (err: Error) => {
+        if (n !== tap.current) return
+        show(saved.current)
+        setError(err.message)
+        onSwapped()
+      },
+    )
   }
 
   const row = (o: Option, id: string | null, label: string, on: boolean) => (
-    <button key={o.exerciseId} type="button" disabled={on} onClick={() => pick(id)} className="flex min-h-14 items-center gap-3 rounded-lg p-1 text-left text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50 enabled:hover:bg-muted">
-      {o.image ? <img src={o.image} alt="" loading="lazy" className="size-12 shrink-0 rounded-lg bg-muted object-contain" /> : <span className="size-12 shrink-0" />}
+    <button key={o.exerciseId} type="button" disabled={on} onClick={() => pick(id)} className="press flex min-h-14 items-center gap-3 rounded-lg p-1 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 enabled:hover:bg-muted">
+      <Thumb src={o.image} />
       <span className="min-w-0 flex-1">
-        {o.name}
-        {o.equipment && <span className="block text-xs text-muted-foreground">{o.equipment}</span>}
+        <span className="type-label block">{o.name}</span>
+        {o.equipment && <span className="type-caption block text-muted-foreground">{o.equipment}</span>}
       </span>
-      <span className={cn('text-xs', on ? 'font-medium text-primary' : 'text-muted-foreground')}>{label}</span>
+      <span className={cn('type-caption', on ? 'text-primary' : 'text-muted-foreground')}>{label}</span>
     </button>
   )
 
   return (
     <More title="Swap this move">
       <Alert>{error}</Alert>
-      {!data && !error && <p className="text-sm text-muted-foreground">Loading…</p>}
+      {!data && !error && (
+        <Loading>
+          <Skeleton className="h-14" />
+          <Skeleton className="h-14" />
+          <Skeleton className="h-14" />
+        </Loading>
+      )}
       {data && (
-        <div className="flex flex-col gap-1">
+        <div className="enter flex flex-col gap-1">
           {row(data.default, null, data.current === null ? 'In use' : 'Use default', data.current === null)}
           {data.candidates.map((o) => row(o, o.exerciseId, data.current === o.exerciseId ? 'In use' : 'Use', data.current === o.exerciseId))}
         </div>

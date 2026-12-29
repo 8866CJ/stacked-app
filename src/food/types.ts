@@ -54,3 +54,37 @@ export function num(s: string): number | null {
 }
 
 export const fmtDay = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+
+export const MEALS: [Meal, string][] = [
+  ['breakfast', 'Breakfast'],
+  ['lunch', 'Lunch'],
+  ['snack', 'After-school snack'],
+  ['dinner', 'Dinner'],
+  ['late', 'Late snack'],
+]
+
+const r1 = (n: number) => Math.round(n * 10) / 10
+/** n servings of a one-serving food, rounded the way the server does it */
+export const scaled = (f: { cal: number; protein: number; fat: number; carbs: number; priceCents: number }, n: number) => ({
+  cal: r(f.cal * n), protein: r1(f.protein * n), fat: r1(f.fat * n), carbs: r1(f.carbs * n), costCents: r(f.priceCents * n),
+})
+
+/** Meal rows and totals from the items, for showing a change before the server answers. */
+export function recount(day: Day): Day {
+  const add = (list: Item[], k: 'cal' | 'protein' | 'fat' | 'carbs' | 'costCents') => r1(list.reduce((a, i) => a + i[k], 0))
+  const meals = MEALS.flatMap(([meal, title]) => {
+    const mine = day.items.filter((i) => i.meal === meal)
+    if (!mine.length) return []
+    const old = day.meals.find((m) => m.meal === meal) ?? { meal, title, name: mine.map((i) => i.name).join(' + '), recipe: mine[0].recipe, eaten: false }
+    return [{ ...old, cal: add(mine, 'cal'), protein: add(mine, 'protein') }]
+  })
+  const my = day.items.filter((i) => i.paidBy === 'me')
+  const totals = {
+    cal: add(day.items, 'cal'), protein: add(day.items, 'protein'), fat: add(day.items, 'fat'), carbs: add(day.items, 'carbs'),
+    costCents: add(day.items, 'costCents'), myCostCents: add(my, 'costCents'), unloggedMyCostCents: add(my.filter((i) => !i.logged), 'costCents'),
+  }
+  return { ...day, meals, totals }
+}
+
+// Saves go one at a time, so the server ends on the last tap (also across tab switches).
+export { queued as inOrder } from '../lib/saves.ts'

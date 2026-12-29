@@ -12,6 +12,9 @@ export const createAuth = (env: Env) =>
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
     emailAndPassword: { enabled: true },
+    // Signed copy of the session in a cookie, so each API call skips two database reads. Trade-off: a session
+    // revoked elsewhere keeps working for up to an hour. Logging out on this device clears it at once.
+    session: { cookieCache: { enabled: true, maxAge: 60 * 60 } },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path === '/sign-up/email' && (await hasUser(env.DB))) {
@@ -22,7 +25,8 @@ export const createAuth = (env: Env) =>
   })
 
 export const requireUser: MiddlewareHandler<{ Bindings: Env; Variables: { userId: string } }> = async (c, next) => {
-  const session = await createAuth(c.env).api.getSession({ headers: c.req.raw.headers })
+  // disableRefresh: only the browser's own session check may renew it, because the new cookie would be lost here
+  const session = await createAuth(c.env).api.getSession({ headers: c.req.raw.headers, query: { disableRefresh: true } })
   if (!session) return c.json({ error: 'Not signed in.' }, 401)
   c.set('userId', session.user.id)
   await next()

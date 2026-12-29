@@ -38,3 +38,17 @@ export const fmtDate = (d: string) =>
 /** At home weights are per dumbbell; the goblet squat uses just one. */
 export const perHand = (place: Place, e: PlanExercise) => place === 'home' && e.exerciseId !== 'db-goblet-squat'
 export const title = (w: { place: Place; template: 'A' | 'B' }) => (w.place === 'home' ? 'At home workout' : `Gym workout ${w.template}`)
+
+/** Records per logged set, keyed `exercise|setNo`. */
+export type Records = Record<string, { list: NewPr[]; at: number }>
+/** An exercise's best record of each kind across its logged sets. */
+export function bestPrs(records: Records, exercise: string) {
+  const mine = Object.entries(records).filter(([k]) => k.startsWith(`${exercise}|`)).map(([, v]) => v)
+  const list = (['weight', 'e1rm'] as const).flatMap((kind) => mine.flatMap((m) => m.list.filter((p) => p.kind === kind)).sort((a, b) => b.valueKg - a.valueKg).slice(0, 1))
+  return list.length ? { list, at: Math.max(...mine.map((m) => m.at)) } : null
+}
+export const prText = (p: NewPr, name: string, unit: Unit) =>
+  p.kind === 'weight' ? `${name}: ${fmtW(p.valueKg, unit)} x ${p.reps}` : `${name}: est. 1-rep max ${fmtW(p.valueKg, unit)}`
+
+/** Saves in tap order, and `idle`: resolves when every save so far has ended. Read after it, never ahead of a save. */
+export { queued, settled as idle } from '@/lib/saves'

@@ -1,11 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, cached, money, today } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { More } from '@/components/ui/kit'
+import { Alert, Loading, More, Skeleton } from '@/components/ui/kit'
 import DeleteButton from '@/money/DeleteButton'
 import { cn } from '@/lib/utils'
-import { fmtDay, num, r, type Food, type Targets } from './types'
+import { fmtDay, inOrder, num, r, type Food, type Targets } from './types'
 
 const FIELDS = [
   ['name', 'Name'],
@@ -27,12 +27,14 @@ function FoodForm({ initial, submitLabel, onSave, onCancel }: {
 }) {
   const [d, setD] = useState(initial)
   const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
 
   async function submit(e: FormEvent) {
     e.preventDefault()
     const [cal, protein, fat, carbs, price] = [d.cal, d.protein, d.fat, d.carbs, d.price].map(num)
     if (!d.name.trim() || !d.serving.trim()) return setError('Name and serving are required.')
     if ([cal, protein, fat, carbs, price].some((n) => n === null)) return setError('Numbers must be 0 or more.')
+    setSaving(true)
     try {
       await onSave({ name: d.name.trim(), serving: d.serving.trim(), cal, protein, fat, carbs, priceCents: Math.round(price! * 100), date: today() })
       setError('')
@@ -40,12 +42,13 @@ function FoodForm({ initial, submitLabel, onSave, onCancel }: {
     } catch (err) {
       setError((err as Error).message)
     }
+    setSaving(false)
   }
 
   return (
     <form onSubmit={submit} className="grid gap-2">
       {FIELDS.map(([k, label]) => (
-        <label key={k} className="grid gap-1 text-sm">
+        <label key={k} className="type-label grid gap-1">
           {label}
           <Input
             className="h-11"
@@ -55,9 +58,9 @@ function FoodForm({ initial, submitLabel, onSave, onCancel }: {
           />
         </label>
       ))}
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <Alert>{error}</Alert>
       <div className="flex gap-2">
-        <Button type="submit" className="h-11 flex-1">{submitLabel}</Button>
+        <Button type="submit" className="h-11 flex-1" disabled={saving}>{saving ? (onCancel ? 'Saving…' : 'Adding…') : submitLabel}</Button>
         {onCancel && <Button type="button" variant="outline" className="h-11" onClick={onCancel}>Cancel</Button>}
       </div>
     </form>
@@ -74,12 +77,13 @@ function Price({ f }: { f: Food }) {
   const pct = prev ? Math.round(((f.priceCents - prev) / prev) * 100) : 0
   return (
     <div>
-      <button type="button" aria-expanded={show} onClick={() => setShow(!show)} className="min-h-11 min-w-11 text-left text-xs text-muted-foreground">
+      <button type="button" aria-expanded={show} onClick={() => setShow(!show)} className="press type-caption min-h-11 min-w-11 rounded-lg text-left text-muted-foreground">
         {money(f.priceCents)}
         {prev != null && f.priceChangedOn && ` · was ${money(prev)} → ${money(f.priceCents)} (${pct > 0 ? '+' : ''}${pct}%) on ${fmtDay(f.priceChangedOn)}`}
       </button>
+      {show && !hist && <Loading><Skeleton className="h-4 w-40" /></Loading>}
       {show && hist && (
-        <ul className="text-xs text-muted-foreground">
+        <ul className="enter type-caption text-muted-foreground">
           {hist.map((h) => <li key={h.date}>{h.date === '2000-01-01' ? 'Starting estimate' : fmtDay(h.date)}: {money(h.priceCents)}</li>)}
         </ul>
       )}
@@ -108,35 +112,66 @@ export default function FoodLibrary({ foods, targets, onChange }: { foods: Food[
     setT({ cal: String(targets.cal), protein: String(targets.protein), fat: String(targets.fat), carbs: String(targets.carbs) })
   }
 
+  const [saving, setSaving] = useState(false)
   async function saveTargets(e: FormEvent) {
     e.preventDefault()
     const [cal, protein, fat, carbs] = [t.cal, t.protein, t.fat, t.carbs].map(num)
     if ([cal, protein, fat, carbs].some((n) => n === null)) return setMsg('Numbers must be 0 or more.')
+    setSaving(true)
     try {
-      await api('/api/food/targets', { method: 'PUT', body: { cal, protein, fat, carbs } })
+      await inOrder(() => api('/api/food/targets', { method: 'PUT', body: { cal, protein, fat, carbs } }))
       await onChange()
       setMsg('Saved.')
     } catch (err) {
       setMsg((err as Error).message)
     }
+    setSaving(false)
   }
 
   const [info, setInfo] = useState(() => cached<GoalInfo>(`/api/goals?today=${today()}`))
+  const [picked, setPicked] = useState<string | null>(null) // tapped, not saved yet
+  const [goalError, setGoalError] = useState('')
+  const seq = useRef(0)
   useEffect(() => {
-    api<GoalInfo>(`/api/goals?today=${today()}`).then(setInfo).catch(() => {})
+    api<GoalInfo>(`/api/goals?today=${today()}`).then((g) => !seq.current && setInfo(g)).catch(() => {})
   }, [])
+  const goal = picked ?? info?.goal
 
-  async function pickGoal(goal: string) {
+  async function pickGoal(next: string) {
+    const req = ++seq.current
+    setPicked(next)
+    setGoalError('')
+    setMsg('')
     try {
-      const g = await api<GoalInfo>('/api/goals', { method: 'PUT', body: { goal, today: today() } })
+      const g = await inOrder(() => api<GoalInfo>('/api/goals', { method: 'PUT', body: { goal: next, today: today() } }))
       setInfo(g)
+      if (req !== seq.current) return
       setT({ cal: String(g.targets.cal), protein: String(g.targets.protein), fat: String(g.targets.fat), carbs: String(g.targets.carbs) })
-      await onChange()
       setMsg('Targets recalculated.')
     } catch (err) {
-      setMsg((err as Error).message)
+      if (req !== seq.current) return
+      setGoalError((err as Error).message)
+    }
+    setPicked(null)
+    api(`/api/goals?today=${today()}`).catch(() => {}) // keeps the cached goal current
+    await onChange()
+  }
+
+  // a deleted food leaves the list at once, and comes back if the delete fails
+  const [gone, setGone] = useState<number[]>([])
+  const [foodError, setFoodError] = useState('')
+  async function remove(id: number) {
+    setGone((x) => [...x, id])
+    setFoodError('')
+    try {
+      await inOrder(() => api(`/api/food/foods/${id}`, { method: 'DELETE' }))
+      await onChange()
+    } catch (err) {
+      setGone((x) => x.filter((i) => i !== id))
+      setFoodError((err as Error).message)
     }
   }
+  const listed = foods.filter((f) => !gone.includes(f.id))
 
   const save = (id: number | null) => async (body: object) => {
     await api(id === null ? '/api/food/foods' : `/api/food/foods/${id}`, { method: id === null ? 'POST' : 'PATCH', body })
@@ -145,39 +180,41 @@ export default function FoodLibrary({ foods, targets, onChange }: { foods: Food[
   }
 
   return (
-    <div className="grid grid-cols-1 gap-5">
+    <div className="grid grid-cols-1 gap-6">
       <div className="grid grid-cols-1 gap-2">
-        <h3 className="font-medium">Goal</h3>
+        <h3 className="type-heading">Goal</h3>
         <div className="grid grid-cols-2 gap-2">
           {GOAL_OPTS.map(([k, label, desc]) => (
-            <Button key={k} type="button" variant={info?.goal === k ? 'default' : 'outline'} aria-pressed={info?.goal === k} disabled={!info} onClick={() => pickGoal(k)} className={cn('h-auto flex-col items-start gap-0.5 whitespace-normal py-2 text-left')}>
+            <Button key={k} type="button" variant={goal === k ? 'default' : 'outline'} aria-pressed={goal === k} disabled={!info} onClick={() => pickGoal(k)} className={cn('h-auto flex-col items-start justify-start gap-0.5 whitespace-normal py-2 text-left')}>
               <span>{label}</span>
-              <span className="text-xs font-normal">{desc}</span>
+              <span className="type-caption">{desc}</span>
             </Button>
           ))}
         </div>
-        {info && <p className="text-sm text-muted-foreground">Maintenance estimate: {info.maintenanceCal.toLocaleString('en-US')} cal · adjusts from your weight trend</p>}
+        <Alert>{goalError}</Alert>
+        {info && <p className="type-caption text-muted-foreground">Maintenance estimate: {info.maintenanceCal.toLocaleString('en-US')} cal · adjusts from your weight trend</p>}
       </div>
 
       <form onSubmit={saveTargets} className="grid grid-cols-1 gap-2">
-        <h3 className="font-medium">Custom targets</h3>
-        <p className="text-sm text-muted-foreground">Picking a goal above recalculates these.</p>
+        <h3 className="type-heading">Custom targets</h3>
+        <p className="type-caption text-muted-foreground">Picking a goal above recalculates these.</p>
         <div className="grid grid-cols-2 gap-2">
           {([['cal', 'Calories'], ['protein', 'Protein (g)'], ['carbs', 'Carbs (g)'], ['fat', 'Fat (g)']] as const).map(([k, label]) => (
-            <label key={k} className="grid gap-1 text-sm">
+            <label key={k} className="type-label grid gap-1">
               {label}
               <Input className="h-11" inputMode="decimal" value={t[k]} onChange={(e) => setT({ ...t, [k]: e.target.value })} />
             </label>
           ))}
         </div>
-        {msg && <p role="status" className="text-sm text-muted-foreground">{msg}</p>}
-        <Button type="submit" className="h-11">Save targets</Button>
+        {msg && <p role="status" className="enter type-caption text-muted-foreground">{msg}</p>}
+        <Button type="submit" className="h-11" disabled={saving}>{saving ? 'Saving…' : 'Save targets'}</Button>
       </form>
 
       <div className="grid grid-cols-1 gap-2">
-        <h3 className="font-medium">Foods</h3>
-        {foods.length === 0 && <p className="text-sm text-muted-foreground">No foods yet. Add one below.</p>}
-        {foods.map((f) =>
+        <h3 className="type-heading">Foods</h3>
+        <Alert>{foodError}</Alert>
+        {listed.length === 0 && <p className="type-caption text-muted-foreground">No foods yet. Add one below.</p>}
+        {listed.map((f) =>
           editing === f.id ? (
             <FoodForm
               key={f.id}
@@ -189,12 +226,12 @@ export default function FoodLibrary({ foods, targets, onChange }: { foods: Food[
           ) : (
             <div key={f.id} className="flex items-center gap-2 border-t pt-2">
               <div className="min-w-0 flex-1">
-                <p className="truncate">{f.name} <span className="text-muted-foreground">· {f.serving}</span></p>
-                <p className="text-xs text-muted-foreground">{r(f.protein)} g protein, {r(f.cal)} cal</p>
+                <p className="type-label truncate">{f.name} <span className="type-caption text-muted-foreground">· {f.serving}</span></p>
+                <p className="type-caption text-muted-foreground">{r(f.protein)} g protein, {r(f.cal)} cal</p>
                 <Price f={f} />
               </div>
               <Button variant="outline" className="h-11" onClick={() => setEditing(f.id)}>Edit</Button>
-              <DeleteButton label={`Delete ${f.name}`} onDelete={async () => { await api(`/api/food/foods/${f.id}`, { method: 'DELETE' }).catch(() => {}); await onChange() }} />
+              <DeleteButton label={`Delete ${f.name}`} onDelete={() => remove(f.id)} />
             </div>
           ),
         )}
@@ -202,7 +239,7 @@ export default function FoodLibrary({ foods, targets, onChange }: { foods: Food[
 
       <More title="Add a food">
         <FoodForm initial={blank} submitLabel="Add food" onSave={save(null)} />
-        <p className="text-xs text-muted-foreground">Prices are estimates. Update them when you shop.</p>
+        <p className="type-caption text-muted-foreground">Prices are estimates. Update them when you shop.</p>
       </More>
     </div>
   )

@@ -1,14 +1,37 @@
 import { useEffect, useRef } from 'react'
 import { authClient } from '@/lib/auth'
+import { settled, track } from './saves'
 
 // Last GET answer per URL, so switching tabs shows the old data at once instead of flashing "Loading…".
 const cache = new Map<string, unknown>()
 export const cached = <T>(path: string): T | null => (cache.get(path) as T | undefined) ?? null
 export const clearCache = () => cache.clear()
 
-export async function api<T>(path: string, init: Omit<RequestInit, 'body'> & { body?: unknown } = {}): Promise<T> {
+type Init = Omit<RequestInit, 'body'> & { body?: unknown }
+let saves = 0 // how many saves have started, to spot a read that began before one
+
+export function api<T>(path: string, init: Init = {}): Promise<T> {
+  if (init.method && init.method !== 'GET') {
+    saves++
+    return track(send<T>(path, init))
+  }
+  return read<T>(path, init)
+}
+
+// A read never overtakes a save, whichever tab it came from, and an answer from before a save isn't kept.
+async function read<T>(path: string, init: Init) {
+  await settled()
+  const before = saves
+  const data = await send<T>(path, init)
+  if (before === saves) cache.set(path, data)
+  return data
+}
+
+async function send<T>(path: string, init: Init): Promise<T> {
+  const write = !!init.method && init.method !== 'GET'
   const res = await fetch(path, {
     ...init,
+    keepalive: write, // a save that has left still arrives if the app is closed or reloads
     headers: init.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
   })
@@ -21,10 +44,22 @@ export async function api<T>(path: string, init: Omit<RequestInit, 'body'> & { b
     const data = (await res.json().catch(() => null)) as { error?: string } | null
     throw new Error(data?.error ?? `Request failed (${res.status})`)
   }
-  if (res.status === 204) return undefined as T
-  const data = (await res.json()) as T
-  if (!init.method || init.method === 'GET') cache.set(path, data)
-  return data
+  if (write && !path.startsWith('/api/achievements')) {
+    window.dispatchEvent(new Event('stacked:saved')) // the achievements pop-up listens for this
+    freshen()
+  }
+  return res.status === 204 ? (undefined as T) : ((await res.json()) as T)
+}
+
+// After a save, quietly read what other tabs show again, so they don't open on the old numbers.
+let timer: ReturnType<typeof setTimeout> | undefined
+function freshen() {
+  clearTimeout(timer)
+  timer = setTimeout(() => {
+    const d = today()
+    for (const path of cache.keys())
+      if (path === `/api/today?date=${d}` || path === `/api/food/day?date=${d}` || path === `/api/money/summary?today=${d}` || path === '/api/progress/weights') read(path, {}).catch(() => {})
+  }, 300)
 }
 
 export const today = () => new Date().toLocaleDateString('en-CA')

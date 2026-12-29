@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { authClient } from '@/lib/auth'
 import { Button } from '@/components/ui/button'
+import { Alert } from '@/components/ui/kit'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
@@ -38,7 +39,7 @@ export default function Login() {
   return (
     <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-6 p-6">
       <div className="text-center">
-        <h1 className="text-3xl font-bold tracking-tight">Stacked</h1>
+        <h1 className="type-display">Stacked</h1>
         <p className="text-muted-foreground">
           {signupOpen ? 'Create your account. Sign-up locks after this.' : 'Log in to continue.'}
         </p>
@@ -46,18 +47,19 @@ export default function Login() {
       <form onSubmit={submit} className="flex flex-col gap-4">
         {signupOpen && (
           <div className="grid gap-2">
-            <Label htmlFor="name">Name</Label>
-            <Input className="h-11" id="name" name="name" autoComplete="name" required />
+            <Label className="type-label" htmlFor="name">Name</Label>
+            <Input className="h-11 md:text-base" id="name" name="name" autoComplete="name" readOnly={busy} required />
           </div>
         )}
         <div className="grid gap-2">
-          <Label htmlFor="email">Email</Label>
-          <Input className="h-11" id="email" name="email" type="email" autoComplete="email" required />
+          <Label className="type-label" htmlFor="email">Email</Label>
+          <Input className="h-11 md:text-base" id="email" name="email" type="email" autoComplete="email" readOnly={busy} required />
         </div>
         <div className="grid gap-2">
-          <Label htmlFor="password">Password</Label>
+          <Label className="type-label" htmlFor="password">Password</Label>
           <Input
-            className="h-11"
+            className="h-11 md:text-base"
+            readOnly={busy}
             id="password"
             name="password"
             type="password"
@@ -66,13 +68,10 @@ export default function Login() {
             required
           />
         </div>
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        <Button type="submit" className="h-11 text-base" disabled={busy}>
-          {busy ? 'Please wait…' : signupOpen ? 'Create account' : 'Log in'}
+        {/* cleared on each try, so the same wrong password shakes again */}
+        <Alert>{error}</Alert>
+        <Button type="submit" className="h-11" disabled={busy}>
+          {busy ? (signupOpen ? 'Creating account…' : 'Logging in…') : signupOpen ? 'Create account' : 'Log in'}
         </Button>
       </form>
     </main>

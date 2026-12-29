@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { api, cached, today, useRefreshOnFocus } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { Alert, Segmented } from '@/components/ui/kit'
+import { Alert, Loading, Num, Segmented, Skeleton } from '@/components/ui/kit'
 import DeleteButton from '@/money/DeleteButton'
 import { fmtW, toDisplay, toKg, type Unit } from '@/gym/units'
 import { change, rollingAvg, type Entry } from './trend'
@@ -12,12 +12,27 @@ type Row = Entry & { id: number }
 
 const short = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 const RANGES = [[30, '30 days'], [90, '90 days'], [0, 'All']] as const
+const PENDING = -1 // id of a new weigh-in the server hasn't numbered yet
+
+export function WeightSkeleton() {
+  return (
+    <Loading>
+      <div className="flex flex-col gap-6">
+        <Skeleton className="h-32 rounded-xl" />
+        <Skeleton className="h-44 rounded-xl" />
+        <Skeleton className="h-78 rounded-xl" />
+        <Skeleton className="h-64 rounded-xl" />
+      </div>
+    </Loading>
+  )
+}
 
 function Chart({ rows, unit, days }: { rows: Row[]; unit: Unit; days: number }) {
   const avg = useMemo(() => rollingAvg(rows), [rows])
   const cutoff = days ? Date.parse(today()) - days * 86400000 : -Infinity
   const pts = rows.map((r, i) => ({ t: Date.parse(r.date), w: toDisplay(r.weightKg, unit), a: toDisplay(avg[i].avgKg, unit), d: r.date })).filter((p) => p.t >= cutoff)
-  if (pts.length < 2) return <p className="text-sm text-muted-foreground">Log at least two weigh-ins in this range to see a chart.</p>
+  // As tall as the chart, so changing the range moves nothing.
+  if (pts.length < 2) return <p className="grid min-h-45 place-items-center text-center text-muted-foreground">Log at least two weigh-ins in this range to see a chart.</p>
 
   // The SVG stretches to fit, so labels are HTML to stay readable. Strokes don't scale.
   const W = 300, H = 160, P = 4
@@ -58,15 +73,22 @@ export default function ProgressTab() {
   const [saved, setSaved] = useState(false)
   const [days, setDays] = useState<number>(30)
   const [all, setAll] = useState(false)
+  const [listError, setListError] = useState('')
+  const [first] = useState(() => !cached('/api/progress/weights')) // entrance animations only when there was nothing to show
+  const seq = useRef(0) // only the newest reload may land
+  const writing = useRef(0) // saves and deletes in flight: an answer fetched meanwhile could undo them
+  const [added] = useState(() => new Set<string>())
 
   const refresh = useCallback(async () => {
+    const n = ++seq.current
     try {
       const [w, p] = await Promise.all([api<Row[]>('/api/progress/weights'), api<{ unit: Unit }>('/api/prefs')])
+      if (n !== seq.current || writing.current) return
       setRows(w)
       setUnit(p.unit)
       setError('')
     } catch (e) {
-      setError((e as Error).message)
+      if (n === seq.current) setError((e as Error).message)
     }
   }, [])
   useEffect(() => {
@@ -74,17 +96,38 @@ export default function ProgressTab() {
   }, [refresh])
   useRefreshOnFocus(refresh)
 
-  async function remove(id: number) {
+  // One weigh-in per day: puts that day's row on screen, or takes it off, ahead of the server.
+  const put = (day: string, row?: Row) =>
+    setRows((list) => [...(list ?? []).filter((r) => r.date !== day), ...(row ? [row] : [])].sort((a, b) => a.date.localeCompare(b.date)))
+
+  // Every write ends in a reload, which is what settles the numbers.
+  async function write(fn: () => Promise<void>) {
+    writing.current++
+    seq.current++
     try {
-      await api(`/api/progress/weights/${id}`, { method: 'DELETE' })
-      await refresh()
-    } catch (e) {
-      setError((e as Error).message)
+      await fn()
+    } finally {
+      writing.current--
+      refresh()
     }
   }
 
+  async function remove(row: Row) {
+    setListError('')
+    setSaved(false)
+    put(row.date)
+    await write(async () => {
+      try {
+        await api(`/api/progress/weights/${row.id}`, { method: 'DELETE' })
+      } catch (e) {
+        put(row.date, row)
+        setListError(`Not deleted: ${e instanceof TypeError ? "can't reach the server." : (e as Error).message}`)
+      }
+    })
+  }
+
   const avg = useMemo(() => rollingAvg(rows ?? []), [rows])
-  if (!rows) return <p className="text-sm text-muted-foreground">{error || 'Loading…'}</p>
+  if (!rows) return error ? <Alert>{error}</Alert> : <WeightSkeleton />
 
   const last = rows[rows.length - 1]
   const delta = change(avg, 30, today())
@@ -95,44 +138,51 @@ export default function ProgressTab() {
 
   async function save(e: FormEvent) {
     e.preventDefault()
+    if (saving) return
     setSaved(false)
     const v = Number(weight.trim())
     if (!weight.trim() || !Number.isFinite(v) || v <= 0) return setFormError('Enter your weight.')
     if (!date) return setFormError('Pick a date.')
     const kg = toKg(v, unit)
     if (kg < 20 || kg > 300) return setFormError(`Weight must be ${fmtW(20, unit)} to ${fmtW(300, unit)}.`)
+    const before = rows?.find((r) => r.date === date)
+    if (!before) added.add(date)
     setSaving(true)
-    try {
-      await api('/api/progress/weights', { method: 'PUT', body: { date, weightKg: kg } })
-      setTyped(null)
-      setFormError('')
-      setSaved(true)
-      await refresh()
-    } catch (err) {
-      setFormError((err as Error).message)
-    } finally {
-      setSaving(false)
-    }
+    setFormError('')
+    setTyped(null)
+    put(date, { id: before?.id ?? PENDING, date, weightKg: kg })
+    await write(async () => {
+      try {
+        put(date, await api<Row>('/api/progress/weights', { method: 'PUT', body: { date, weightKg: kg } }))
+        setSaved(true)
+      } catch (err) {
+        put(date, before)
+        setTyped((now) => now ?? weight)
+        setFormError(`Not saved: ${err instanceof TypeError ? "can't reach the server." : (err as Error).message}`)
+      } finally {
+        setSaving(false)
+      }
+    })
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className={first ? 'stagger flex flex-col gap-6' : 'flex flex-col gap-6'}>
       <Alert>{error}</Alert>
 
-      <Card className="gap-1 p-4">
+      <Card className="gap-2 p-4">
         {last ? (
           <>
-            <p className="text-muted-foreground">7-day average</p>
-            <p className="text-4xl font-semibold tracking-tight tabular-nums">{fmtW(avg[avg.length - 1].avgKg, unit)}</p>
+            <p className="type-label text-muted-foreground">7-day average</p>
+            <p className="type-display"><Num value={avg[avg.length - 1].avgKg} format={(kg) => fmtW(kg, unit)} /></p>
             {delta !== null && (
               <p className="tabular-nums">
-                30-day change: {delta >= 0 ? '+' : '−'}{fmtW(Math.abs(delta), unit)}
+                30-day change: <Num value={delta} format={(kg) => `${kg >= 0 ? '+' : '−'}${fmtW(Math.abs(kg), unit)}`} />
               </p>
             )}
-            <p className="text-xs text-muted-foreground">Last weigh-in: {fmtW(last.weightKg, unit)} · {short(last.date)}</p>
+            <p className="type-caption text-muted-foreground">Last weigh-in: {fmtW(last.weightKg, unit)} · {short(last.date)}</p>
           </>
         ) : (
-          <p className="font-medium">Log your weight to start your trend.</p>
+          <p className="type-heading">Log your weight to start your trend.</p>
         )}
       </Card>
 
@@ -141,35 +191,43 @@ export default function ProgressTab() {
           <div className="flex items-center gap-2">
             <Input className="h-12 min-w-0 flex-1 text-center text-2xl font-semibold tabular-nums md:text-2xl" inputMode="decimal" placeholder="0" aria-label={`Weight in ${unit}`} value={weight} onFocus={(e) => e.target.select()} onChange={(e) => setTyped(e.target.value)} />
             <span className="text-muted-foreground">{unit}</span>
-            <Button type="submit" className="h-12 px-5 text-base" disabled={saving}>{exists ? 'Update' : 'Save'}</Button>
+            <Button type="submit" className="h-12 w-24" disabled={saving}>{saving ? 'Saving…' : exists ? 'Update' : 'Save'}</Button>
           </div>
           <Alert>{formError}</Alert>
-          <p role="status" className="text-muted-foreground empty:hidden">{saved ? 'Saved' : ''}</p>
-          <details>
-            <summary className="flex h-11 cursor-pointer list-none items-center text-muted-foreground underline underline-offset-4 [&::-webkit-details-marker]:hidden">
-              {date && date !== today() ? `Logging for ${short(date)}` : 'Different day'}
-            </summary>
-            <Input className="h-11" type="date" aria-label="Date" value={date} onChange={(e) => setPicked(e.target.value)} />
-            {exists && <p className="mt-1 text-xs text-muted-foreground">This replaces that day's entry.</p>}
-          </details>
-          <p className="text-xs text-muted-foreground">Weigh in each morning before eating. Watch the average.</p>
+          <div className="relative">
+            <details>
+              <summary className="type-label press flex h-11 w-fit cursor-pointer list-none items-center rounded-lg text-muted-foreground underline underline-offset-4 [&::-webkit-details-marker]:hidden">
+                {date && date !== today() ? `Logging for ${short(date)}` : 'Different day'}
+              </summary>
+              <div className="enter grid gap-1">
+                <Input className="h-11" type="date" aria-label="Date" value={date} onChange={(e) => setPicked(e.target.value)} />
+                {exists && <p className="type-caption text-muted-foreground">This replaces that day's entry.</p>}
+              </div>
+            </details>
+            {/* Sits beside the line above, so showing it moves nothing */}
+            <p role="status" className="type-caption pointer-events-none absolute top-0 right-0 flex h-11 items-center text-muted-foreground">
+              {saved && <span className="enter">Saved</span>}
+            </p>
+          </div>
+          <p className="type-caption text-muted-foreground">Weigh in each morning before eating. Watch the average.</p>
         </form>
       </Card>
 
-      {rows.length > 1 && <Card className="p-4">
+      {rows.length > 1 && <Card className="gap-3 p-4">
         <Segmented label="Chart range" options={RANGES} value={days} onChange={setDays} />
         <Chart rows={rows} unit={unit} days={days} />
-        <p className="text-xs text-muted-foreground">Dots are weigh-ins. The line is your 7-day average.</p>
+        <p className="type-caption text-muted-foreground">Dots are weigh-ins. The line is your 7-day average.</p>
       </Card>}
 
-      <Card className="gap-1 p-4">
-        <h2 className="font-medium">Entries</h2>
+      <Card className="gap-2 p-4">
+        <h2 className="type-heading">Entries</h2>
+        <Alert>{listError}</Alert>
         {rows.length === 0 && <p className="text-muted-foreground">Nothing logged yet.</p>}
         {(all ? newest : newest.slice(0, 7)).map((r) => (
-          <div key={r.id} className="flex items-center gap-2">
+          <div key={r.date} className={added.has(r.date) ? 'enter flex items-center gap-2' : 'flex items-center gap-2'}>
             <span className="flex-1 text-muted-foreground">{short(r.date)}</span>
-            <span className="font-medium tabular-nums">{fmtW(r.weightKg, unit)}</span>
-            <DeleteButton label="Delete entry" onDelete={() => remove(r.id)} />
+            <span className="type-label tabular-nums">{fmtW(r.weightKg, unit)}</span>
+            {r.id === PENDING ? <span className="size-11 shrink-0" /> : <DeleteButton label="Delete entry" onDelete={() => remove(r)} />}
           </div>
         ))}
         {!all && rows.length > 7 && <Button variant="ghost" className="h-11" onClick={() => setAll(true)}>Show all</Button>}

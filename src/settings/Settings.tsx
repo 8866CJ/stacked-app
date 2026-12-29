@@ -1,9 +1,11 @@
-import { Fragment, useEffect, useState } from 'react'
-import { api, clearCache } from '@/lib/api'
+import { Fragment, useEffect, useRef, useState } from 'react'
+import { Check } from 'lucide-react'
+import { api, cached, clearCache } from '@/lib/api'
+import { queued, settled } from '@/lib/saves'
 import { checkForUpdate } from '@/lib/update'
 import { authClient } from '@/lib/auth'
 import { Button } from '@/components/ui/button'
-import { Alert, More, Segmented, Sheet } from '@/components/ui/kit'
+import { Alert, Loading, More, Segmented, Sheet, Skeleton } from '@/components/ui/kit'
 import { widgetScript } from './widget'
 
 const URL_BASE = `${location.origin}/api/quick`
@@ -38,16 +40,27 @@ const prompt = (name: string, path: string, method: string, field: string | null
 const TITLES = { '/ate': 'Ate it', '/next': "What's next", '/weight': 'Log weight', '/spend': 'Log spending' }
 
 function Copy({ text, label }: { text: string; label: string }) {
-  const [msg, setMsg] = useState(label)
+  const [result, setResult] = useState<'copied' | 'failed' | null>(null)
+  useEffect(() => {
+    if (!result) return
+    const t = setTimeout(() => setResult(null), 2000)
+    return () => clearTimeout(t)
+  }, [result])
   return (
-    <Button variant="outline" className="h-11" onClick={() => navigator.clipboard.writeText(text).then(() => setMsg('Copied'), () => setMsg("Couldn't copy"))}>
-      <span aria-live="polite">{msg}</span>
+    <Button variant="outline" className="h-11" onClick={() => navigator.clipboard.writeText(text).then(() => setResult('copied'), () => setResult('failed'))}>
+      <span aria-live="polite">
+        <span key={result} className={result ? 'enter flex items-center gap-1.5' : 'flex'}>
+          {result === 'copied' && <Check />}
+          {result === 'copied' ? 'Copied' : result === 'failed' ? "Couldn't copy" : label}
+        </span>
+      </span>
     </Button>
   )
 }
 
 function Phone() {
-  const [exists, setExists] = useState(false)
+  const [exists, setExists] = useState<boolean | null>(null) // null = still asking
+  const [busy, setBusy] = useState<'POST' | 'DELETE' | null>(null)
   const [key, setKey] = useState('')
   const [error, setError] = useState('')
   const [armed, setArmed] = useState(false)
@@ -57,9 +70,11 @@ function Phone() {
     return () => clearTimeout(t)
   }, [armed])
   useEffect(() => {
-    api<{ exists: boolean }>('/api/quick-key').then((r) => setExists(r.exists), (e) => setError((e as Error).message))
+    api<{ exists: boolean }>('/api/quick-key').then((r) => setExists(r.exists), (e) => { setExists(false); setError((e as Error).message) })
   }, [])
   async function change(method: 'POST' | 'DELETE') {
+    setBusy(method)
+    setArmed(false)
     try {
       const r = await api<{ key: string } | undefined>('/api/quick-key', { method })
       setKey(r?.key ?? '')
@@ -68,44 +83,47 @@ function Phone() {
     } catch (e) {
       setError((e as Error).message)
     }
+    setBusy(null)
   }
   return (
     <div className="grid gap-3">
-      <p className="text-sm text-muted-foreground">Home screen buttons that log things without opening Stacked. Set them up once in Apple's Shortcuts app.</p>
+      <p className="type-caption text-muted-foreground">Home screen buttons that log things without opening Stacked. Set them up once in Apple's Shortcuts app.</p>
       <Alert>{error}</Alert>
       <div className="grid gap-2 rounded-xl bg-card p-4 ring-1 ring-foreground/10">
-        <h3 className="font-medium">1. Get your key</h3>
-        {key ? (
+        <h3 className="type-heading">1. Get your key</h3>
+        {exists === null ? (
+          <Loading><Skeleton className="h-11" /></Loading>
+        ) : key ? (
           <>
-            <p className="rounded-lg bg-muted p-3 font-mono text-xs break-all select-all">{key}</p>
+            <p className="rounded-lg bg-muted p-3 type-caption font-mono break-all select-all">{key}</p>
             <Copy text={`Bearer ${key}`} label="Copy key for Shortcuts" />
-            <p className="text-sm text-muted-foreground">Shown once. Treat it like a password: anyone who has it can log to your account.</p>
+            <p className="type-caption text-muted-foreground">Shown once. Treat it like a password: anyone who has it can log to your account.</p>
           </>
         ) : (
           <>
-            <Button className="h-11" onClick={() => change('POST')}>{exists ? 'Replace my key' : 'Create my key'}</Button>
-            {exists && <p className="text-sm text-muted-foreground">You already have one. Replacing it stops your current buttons until you paste the new key.</p>}
+            <Button className="h-11" disabled={busy !== null} onClick={() => change('POST')}>{busy === 'POST' ? (exists ? 'Replacing…' : 'Creating…') : exists ? 'Replace my key' : 'Create my key'}</Button>
+            {exists && <p className="type-caption text-muted-foreground">You already have one. Replacing it stops your current buttons until you paste the new key.</p>}
           </>
         )}
-        {exists && <Button variant="ghost" className="h-11 text-destructive" onClick={() => (armed ? change('DELETE') : setArmed(true))}>{armed ? 'Tap again to turn off' : 'Turn off phone buttons'}</Button>}
+        {exists && <Button variant="ghost" className="h-11 text-destructive" disabled={busy !== null} onClick={() => (armed ? change('DELETE') : setArmed(true))}>{busy === 'DELETE' ? 'Turning off…' : armed ? 'Tap again to turn off' : 'Turn off phone buttons'}</Button>}
       </div>
 
-      <div className="mt-1">
-        <h3 className="font-medium">2. Make a button</h3>
-        <p className="text-sm text-muted-foreground">Your iPhone can build these from a prompt on iOS 27 with an iPhone 15 Pro or newer. Otherwise, make them by hand. Keep your key out of the prompt.</p>
+      <div className="mt-3 grid gap-1">
+        <h3 className="type-heading">2. Make a button</h3>
+        <p className="type-caption text-muted-foreground">Your iPhone can build these from a prompt on iOS 27 with an iPhone 15 Pro or newer. Otherwise, make them by hand. Keep your key out of the prompt.</p>
       </div>
       {SHORTCUTS.map(([name, path, method, field]) => (
         <More key={path} title={TITLES[path]}>
-          <ol className="grid list-decimal gap-2 pl-5 text-sm">
+          <ol className="grid list-decimal gap-2 pl-5">
             <li>Copy the prompt. In Shortcuts, tap +, then paste it into the box that asks you to describe a shortcut.</li>
             <li>Open the new shortcut and replace <b>PASTE_KEY</b> with your key, including the word Bearer.</li>
             <li>Run it once to check it. Then add the Shortcuts widget to your home screen and pick it.</li>
           </ol>
           <Copy text={prompt(name, path, method, field)} label="Copy prompt" />
           <details>
-          <summary className="flex min-h-11 cursor-pointer items-center text-sm text-muted-foreground underline underline-offset-4">Make it by hand instead</summary>
-          <div className="grid gap-3">
-          <ol className="grid list-decimal gap-2 pl-5 text-sm">
+          <summary className="press type-label flex min-h-11 cursor-pointer items-center rounded-lg text-muted-foreground underline underline-offset-4">Make it by hand instead</summary>
+          <div className="enter grid gap-3">
+          <ol className="grid list-decimal gap-2 pl-5">
             <li>In Shortcuts, tap + and name it "{name}".</li>
             {field && <li>Add "Ask for Input". Set the type to Number.</li>}
             <li>Add "Get Contents of URL" and paste the address below.</li>
@@ -122,9 +140,9 @@ function Phone() {
         </More>
       ))}
 
-      <h3 className="mt-1 font-medium">3. Widgets (optional)</h3>
+      <h3 className="type-heading mt-3">3. Widgets (optional)</h3>
       <More title="Set up the widgets">
-        <ol className="grid list-decimal gap-2 pl-5 text-sm">
+        <ol className="grid list-decimal gap-2 pl-5">
           <li>Install the free app Scriptable from the App Store.</li>
           <li>Tap + in Scriptable, paste the script below, and name it Stacked.</li>
           <li>Tap play and paste your key when it asks. Lost it? It's the Authorization value in any of your shortcuts.</li>
@@ -133,47 +151,57 @@ function Phone() {
           <li>Set When Interacting to Run Script. Then Ate it saves and updates the widget right there. Update Scriptable if the button still opens Shortcuts.</li>
         </ol>
         <Copy text={widgetScript(location.origin)} label="Copy widget script" />
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+        <dl className="type-caption grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
           {WIDGETS.map(([name, what]) => (
-            <Fragment key={name}><dt className="font-medium">{name}</dt><dd className="text-muted-foreground">{what}</dd></Fragment>
+            <Fragment key={name}><dt>{name}</dt><dd className="text-muted-foreground">{what}</dd></Fragment>
           ))}
         </dl>
-        <p className="text-sm text-muted-foreground">The other buttons run your shortcuts, so keep the names Log Spend and Return Home, and Log Weight and Return Home. After a change in Stacked, tap the round arrow on the widget to update it.</p>
+        <p className="type-caption text-muted-foreground">The other buttons run your shortcuts, so keep the names Log Spend and Return Home, and Log Weight and Return Home. After a change in Stacked, tap the round arrow on the widget to update it.</p>
       </More>
     </div>
   )
 }
 
+type WeightUnit = 'lb' | 'kg'
+
 export default function Settings({ onClose, onUnit }: { onClose: () => void; onUnit: () => void }) {
-  const [unit, setUnit] = useState<'lb' | 'kg'>('lb')
+  const [unit, setUnit] = useState<WeightUnit>(() => cached<{ unit: WeightUnit }>('/api/prefs')?.unit ?? 'lb')
   const [phone, setPhone] = useState(false)
   const [update, setUpdate] = useState('Check for updates')
+  const [leaving, setLeaving] = useState(false)
   const [error, setError] = useState('')
+  const taps = useRef(0)
+  const saved = useRef(unit) // what the server last agreed to
   useEffect(() => {
-    api<{ unit: 'lb' | 'kg' }>('/api/prefs').then((p) => setUnit(p.unit), (e) => setError((e as Error).message))
+    api<{ unit: WeightUnit }>('/api/prefs').then(
+      (p) => { if (!taps.current) setUnit((saved.current = p.unit)) },
+      (e) => setError((e as Error).message),
+    )
   }, [])
-  async function pick(u: 'lb' | 'kg') {
-    try {
-      await api('/api/prefs', { method: 'PUT', body: { unit: u } })
-      setUnit(u)
-      clearCache()
-      onUnit()
-    } catch (e) {
-      setError((e as Error).message)
-    }
+  // The switch moves at once; the screen behind reloads when the last save lands.
+  function pick(u: WeightUnit) {
+    const n = ++taps.current
+    setUnit(u)
+    setError('')
+    const done = () => { if (n === taps.current) { clearCache(); onUnit() } }
+    queued(() => api('/api/prefs', { method: 'PUT', body: { unit: u } })).then(
+      () => { saved.current = u; done() },
+      (e: Error) => { if (n !== taps.current) return; setUnit(saved.current); setError(e.message); done() },
+    )
   }
   if (phone) return <Sheet key="phone" title="iPhone setup" onClose={() => setPhone(false)}><Phone /></Sheet>
   return (
     <Sheet key="settings" title="Settings" onClose={onClose}>
       <Alert>{error}</Alert>
       <div className="grid gap-2">
-        <p className="text-sm text-muted-foreground">Weight units</p>
+        <p className="type-label text-muted-foreground">Weight units</p>
         <Segmented label="Weight units" options={[['lb', 'Pounds'], ['kg', 'Kilograms']]} value={unit} onChange={pick} />
       </div>
-      <Button variant="outline" className="h-12 justify-start px-4 text-base" onClick={() => setPhone(true)}>Set up iPhone buttons and widgets</Button>
+      <Button variant="outline" className="h-12 justify-start px-4" onClick={() => setPhone(true)}>Set up iPhone buttons and widgets</Button>
       <Button
         variant="outline"
-        className="h-12 justify-start px-4 text-base"
+        className="h-12 justify-start px-4"
+        disabled={update === 'Checking…' || update === 'Updating…'}
         onClick={() => {
           setUpdate('Checking…')
           checkForUpdate().then((found) => setUpdate(found ? 'Updating…' : 'You have the latest version'), () => setUpdate("Couldn't check. Are you online?"))
@@ -181,7 +209,7 @@ export default function Settings({ onClose, onUnit }: { onClose: () => void; onU
       >
         <span aria-live="polite">{update}</span>
       </Button>
-      <Button variant="ghost" className="h-12 text-base text-muted-foreground" onClick={() => { onClose(); clearCache(); authClient.signOut() }}>Log out</Button>
+      <Button variant="ghost" className="h-12 text-muted-foreground" disabled={leaving} onClick={async () => { setLeaving(true); await settled(); onClose(); clearCache(); authClient.signOut() }}>{leaving ? 'Logging out…' : 'Log out'}</Button>
     </Sheet>
   )
 }
