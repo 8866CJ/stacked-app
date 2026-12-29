@@ -104,6 +104,16 @@ const nextMeal = (d) => d.food.meals.find((m) => m.meal === d.food.next)
 const noMeal = (d) => (d.food.meals.length ? 'No more meals today' : 'No meals planned')
 const share = (d) => (d.food.targets.protein > 0 ? d.food.eaten.protein / d.food.targets.protein : 0)
 
+// "Lv 4" and a small XP bar, pushed to the right end of a row
+function xp(row, d, width) {
+  if (!d.level) return
+  row.addSpacer()
+  label(row, 'Lv ' + d.level.n, 12, { bold: true })
+  row.addSpacer(6)
+  bar(row, d.level.into, d.level.need, width)
+}
+const toGo = (d) => `${num(d.level.need - d.level.into)} XP to level ${d.level.n + 1}`
+
 const VIEWS = {
   today(w, d) {
     const m = nextMeal(d)
@@ -126,8 +136,11 @@ const VIEWS = {
     w.addSpacer()
     const c = d.money.availableCents
     const status = WORKOUT[d.workout.status] + '  ·  ' + dollars(c) + (c === null ? '' : c < 0 ? ' over' : ' left')
-    if (d.note) badge(w, d)
-    else label(w, status, 12)
+    const line = w.addStack()
+    line.centerAlignContent()
+    if (d.note) badge(line, d)
+    else label(line, status, 12)
+    xp(line, d, 44)
     w.addSpacer(d.note ? 5 : 8)
     const row = w.addStack()
     row.spacing = 8
@@ -138,7 +151,10 @@ const VIEWS = {
     row.addSpacer()
   },
   meals(w, d) {
-    label(w, 'Today', 18, { bold: true })
+    const head = w.addStack()
+    head.centerAlignContent()
+    label(head, 'Today', 18, { bold: true })
+    xp(head, d, 70)
     const totals = `${num(d.food.eaten.cal)} of ${num(d.food.targets.cal)} cal, ${num(d.food.eaten.protein)} of ${num(d.food.targets.protein)} g protein`
     if (d.note) badge(w, d)
     else label(w, totals, 12, { color: C.quiet })
@@ -206,6 +222,17 @@ const VIEWS = {
     w.addSpacer(6)
     label(w, `${d.workout.doneThisWeek} of ${d.workout.goal} this week`, 12)
   },
+  level(w, d) {
+    label(w, 'Level', 12, { color: C.quiet })
+    if (!d.level) return void label(w, 'Open Stacked to start earning XP.', 14, { lines: 3 })
+    label(w, String(d.level.n), 34, { bold: true })
+    label(w, d.level.name, 14, { bold: true })
+    w.addSpacer()
+    bar(w, d.level.into, d.level.need, 116)
+    w.addSpacer(5)
+    label(w, toGo(d), 11, { color: C.quiet })
+    if (d.streak > 0) label(w, `${d.streak} week streak`, 11, { color: C.accent, bold: true })
+  },
   money(w, d) {
     const c = d.money.availableCents
     label(w, c !== null && c < 0 ? 'Over budget' : 'Left this week', 12, { color: C.quiet })
@@ -256,13 +283,13 @@ const LOCK = {
   accessoryRectangular(w, d, view) {
     w.setPadding(0, 0, 0, 0)
     const m = nextMeal(d), c = d.money.availableCents
-    const [title, main] = view === 'money' ? [c !== null && c < 0 ? 'Over budget' : 'Left this week', dollars(c)] : view === 'workout' ? ['Workout', `${WORKOUT[d.workout.status]}, ${d.workout.doneThisWeek} of ${d.workout.goal}`] : [m ? m.title : 'Meals', m ? m.name : noMeal(d)]
+    const [title, main] = view === 'money' ? [c !== null && c < 0 ? 'Over budget' : 'Left this week', dollars(c)] : view === 'workout' ? ['Workout', `${WORKOUT[d.workout.status]}, ${d.workout.doneThisWeek} of ${d.workout.goal}`] : view === 'level' && d.level ? [`Level ${d.level.n}, ${d.level.name}`, toGo(d)] : [m ? m.title : 'Meals', m ? m.name : noMeal(d)]
     label(w, title, 12, { color: null })
     label(w, main, 15, { color: null, bold: true, lines: 2 })
   },
   accessoryInline(w, d, view) {
     const m = nextMeal(d), c = d.money.availableCents
-    label(w, view === 'money' ? `${dollars(c)} ${c === null ? '' : c < 0 ? 'over' : 'left'}`.trim() : view === 'workout' ? WORKOUT[d.workout.status] : m ? m.name : noMeal(d), 14, { color: null })
+    label(w, view === 'money' ? `${dollars(c)} ${c === null ? '' : c < 0 ? 'over' : 'left'}`.trim() : view === 'workout' ? WORKOUT[d.workout.status] : view === 'level' && d.level ? `Level ${d.level.n}, ${toGo(d)}` : m ? m.name : noMeal(d), 14, { color: null })
   },
 }
 const DEFAULT = { small: 'meal', medium: 'today', large: 'meals', extraLarge: 'meals', extraLargePortrait: 'meals' }
@@ -384,7 +411,7 @@ function lastTap() {
   }
 }
 
-const PREVIEWS = [['Today (medium)', 'today', 'medium', 'presentMedium'], ['Meals (large)', 'meals', 'large', 'presentLarge'], ['Meal (small)', 'meal', 'small', 'presentSmall'], ['Workout (small)', 'workout', 'small', 'presentSmall'], ['Money (small)', 'money', 'small', 'presentSmall'], ['Protein (small)', 'protein', 'small', 'presentSmall']]
+const PREVIEWS = [['Today (medium)', 'today', 'medium', 'presentMedium'], ['Meals (large)', 'meals', 'large', 'presentLarge'], ['Meal (small)', 'meal', 'small', 'presentSmall'], ['Workout (small)', 'workout', 'small', 'presentSmall'], ['Level (small)', 'level', 'small', 'presentSmall'], ['Money (small)', 'money', 'small', 'presentSmall'], ['Protein (small)', 'protein', 'small', 'presentSmall']]
 
 module.exports.run = async (origin) => {
   const action = args.widgetAction?.id // the widget's own buttons, null on a normal refresh

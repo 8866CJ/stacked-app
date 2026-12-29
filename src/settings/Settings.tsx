@@ -22,6 +22,7 @@ const WIDGETS = [
   ['meals', 'Large. All meals today.'],
   ['meal', 'Small or lock screen. Next meal.'],
   ['workout', 'Small or lock screen. This week.'],
+  ['level', 'Small or lock screen. Your level and XP.'],
   ['money', 'Small or lock screen. Left this week.'],
   ['protein', 'Small. The round lock screen one always shows this.'],
 ] as const

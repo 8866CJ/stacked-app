@@ -1,5 +1,6 @@
 // iPhone Shortcuts / Scriptable: a per-user key and a small text API that uses it instead of the cookie session.
 import { Hono } from 'hono'
+import { getAchievements } from './achievements.ts'
 import { requireUser } from './auth.ts'
 import { getDay } from './food.ts'
 import { getToday, nextMeal, nyNow } from './today.ts'
@@ -69,8 +70,10 @@ const nextText = (t: Awaited<ReturnType<typeof getToday>>) => {
 quick.get('/next', async (c) => c.text(nextText(await getToday(c.env.DB, c.get('userId'), nyNow().date))))
 
 quick.get('/widget', async (c) => {
-  const t = await getToday(c.env.DB, c.get('userId'), nyNow().date)
-  return c.json({ ...t, nextText: nextText(t) })
+  const db = c.env.DB, u = c.get('userId'), { date } = nyNow()
+  // XP is an extra: the widget still works if it can't be worked out
+  const [t, a] = await Promise.all([getToday(db, u, date), getAchievements(db, u, date).catch((e) => (console.error(e), null))])
+  return c.json({ ...t, nextText: nextText(t), level: a?.level ?? null, streak: a?.streak.weeks ?? 0 })
 })
 
 // GET works too: it needs the key anyway, and Shortcuts starts new requests as GET.
