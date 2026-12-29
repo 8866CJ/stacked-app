@@ -36,10 +36,18 @@ const bad = (msg: string): never => {
 }
 quick.onError((e, c) => (e instanceof BadInput ? c.text(e.message, 400) : (console.error(e), c.text('Something went wrong.', 500))))
 
+// Says which mistake it is, never anything about the real key.
+export const keyProblem = (sent: string, key?: string) =>
+  !sent.trim() ? 'No key arrived. In this shortcut, open Get Contents of URL and add a header named Authorization with your key.'
+  : !key ? 'The Authorization header has no key in it. Replace PASTE_KEY with your key, which starts with stk_.'
+  : key.length !== 47 ? 'Part of the key is missing or extra. Copy the whole key again.'
+  : 'This key was replaced by a newer one. Use your newest key, or make a new one in Stacked and paste it into every button.'
+
 quick.use('*', async (c, next) => {
-  const key = /^Bearer (stk_[\w-]+)$/.exec(c.req.header('Authorization') ?? '')?.[1]
+  // Pasted by hand on a phone, so find the key wherever it sits: no "Bearer", two of them, stray spaces or quotes are all fine.
+  const sent = c.req.header('Authorization') ?? '', key = /stk_[\w-]+/.exec(sent)?.[0]
   const row = key && (await c.env.DB.prepare('select user_id as id from quick_keys where key_hash = ?').bind(await sha256(key)).first<{ id: string }>())
-  if (!row) return c.text('Wrong or missing key. Make a new one in Stacked.', 401)
+  if (!row) return c.text(keyProblem(sent, key), 401)
   c.set('userId', row.id)
   await next()
 })
