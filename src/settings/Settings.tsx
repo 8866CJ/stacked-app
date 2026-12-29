@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { api, clearCache } from '@/lib/api'
+import { checkForUpdate } from '@/lib/update'
 import { authClient } from '@/lib/auth'
 import { Button } from '@/components/ui/button'
 import { Alert, More, Segmented, Sheet } from '@/components/ui/kit'
@@ -13,6 +14,26 @@ const SHORTCUTS = [
   ['Log weight', '/weight', 'POST', 'weight'],
   ['Log spending', '/spend', 'POST', 'amount'],
 ] as const
+
+const WIDGETS = [
+  ['today', 'Medium. Next meal, progress, money and buttons.'],
+  ['meals', 'Large. All meals today.'],
+  ['meal', 'Small or lock screen. Next meal.'],
+  ['workout', 'Small or lock screen. This week.'],
+  ['money', 'Small or lock screen. Left this week.'],
+  ['protein', 'Small. The round lock screen one always shows this.'],
+] as const
+
+// For making the shortcut from a description. The key stays out: it's pasted into the finished shortcut by hand.
+const prompt = (name: string, path: string, method: string, field: string | null) =>
+  [
+    `Make a shortcut named "${name}".`,
+    field && `First, ask me for a number with the question "${field === 'weight' ? 'What do you weigh?' : 'How much did you spend?'}".`,
+    `${field ? 'Then use' : 'Use'} Get Contents of URL with the address ${URL_BASE + path} and the method ${method}.`,
+    'Add one header named Authorization with the value PASTE_KEY.',
+    field && `Set the request body to JSON with one number field named ${field}, using the number I entered.`,
+    'Finally, show a notification with the text that the web address returned. Do not add any other actions.',
+  ].filter(Boolean).join(' ')
 
 function Copy({ text, label }: { text: string; label: string }) {
   const [msg, setMsg] = useState(label)
@@ -67,9 +88,21 @@ function Phone() {
         {exists && <Button variant="ghost" className="h-11 text-destructive" onClick={() => (armed ? change('DELETE') : setArmed(true))}>{armed ? 'Tap again to turn off' : 'Turn off phone buttons'}</Button>}
       </div>
 
-      <h3 className="mt-1 font-medium">2. Make a button</h3>
+      <div className="mt-1">
+        <h3 className="font-medium">2. Make a button</h3>
+        <p className="text-sm text-muted-foreground">Your iPhone can build these from a prompt on iOS 27 with an iPhone 15 Pro or newer. Otherwise, make them by hand. Keep your key out of the prompt.</p>
+      </div>
       {SHORTCUTS.map(([name, path, method, field]) => (
         <More key={path} title={name}>
+          <ol className="grid list-decimal gap-2 pl-5 text-sm">
+            <li>Copy the prompt. In Shortcuts, tap +, then paste it into the box that asks you to describe a shortcut.</li>
+            <li>Open the new shortcut and replace <b>PASTE_KEY</b> with your key, including the word Bearer.</li>
+            <li>Run it once to check it. Then add the Shortcuts widget to your home screen and pick it.</li>
+          </ol>
+          <Copy text={prompt(name, path, method, field)} label="Copy prompt" />
+          <details>
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm text-muted-foreground underline underline-offset-4">Make it by hand instead</summary>
+          <div className="grid gap-3">
           <ol className="grid list-decimal gap-2 pl-5 text-sm">
             <li>In Shortcuts, tap + and name it "{name}".</li>
             {field && <li>Add "Ask for Input". Set the type to Number.</li>}
@@ -81,18 +114,27 @@ function Phone() {
             <li>Press and hold your home screen, add the Shortcuts widget, and pick this shortcut.</li>
           </ol>
           <Copy text={URL_BASE + path} label="Copy address" />
+          </div>
+          </details>
         </More>
       ))}
 
-      <h3 className="mt-1 font-medium">3. Widget (optional)</h3>
-      <More title="Show today on your home screen">
+      <h3 className="mt-1 font-medium">3. Widgets (optional)</h3>
+      <More title="Set up the widgets">
         <ol className="grid list-decimal gap-2 pl-5 text-sm">
           <li>Install the free app Scriptable from the App Store.</li>
-          <li>Tap + in Scriptable, paste the script, and name it Stacked.</li>
-          <li>Add a Scriptable widget to your home screen, press and hold it, tap Edit Widget, and pick Stacked.</li>
+          <li>Tap + in Scriptable, paste the script below, and name it Stacked.</li>
+          <li>Tap play and paste your key when it asks. Lost it? It's the Authorization value in any of your shortcuts.</li>
+          <li>Add a Scriptable widget to your home screen, press and hold it, tap Edit Widget, and set Script to Stacked.</li>
+          <li>To choose what it shows, type a name from the list below into Parameter.</li>
         </ol>
-        {key ? <Copy text={widgetScript(location.origin, key)} label="Copy widget script" /> : <p className="text-sm text-muted-foreground">Create or replace your key above first. The script needs it.</p>}
-        <p className="text-sm text-muted-foreground">iPhone decides when widgets refresh, so it can be a bit behind. Tapping it opens Safari, where you log in once.</p>
+        <Copy text={widgetScript(location.origin)} label="Copy widget script" />
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+          {WIDGETS.map(([name, what]) => (
+            <Fragment key={name}><dt className="font-medium">{name}</dt><dd className="text-muted-foreground">{what}</dd></Fragment>
+          ))}
+        </dl>
+        <p className="text-sm text-muted-foreground">Buttons run your shortcuts, so keep the names Ate it, Log spending and Log weight. iPhone decides when widgets refresh, so they can be a bit behind.</p>
       </More>
     </div>
   )
@@ -101,6 +143,7 @@ function Phone() {
 export default function Settings({ onClose, onUnit }: { onClose: () => void; onUnit: () => void }) {
   const [unit, setUnit] = useState<'lb' | 'kg'>('lb')
   const [phone, setPhone] = useState(false)
+  const [update, setUpdate] = useState('Check for updates')
   const [error, setError] = useState('')
   useEffect(() => {
     api<{ unit: 'lb' | 'kg' }>('/api/prefs').then((p) => setUnit(p.unit), (e) => setError((e as Error).message))
@@ -115,7 +158,7 @@ export default function Settings({ onClose, onUnit }: { onClose: () => void; onU
       setError((e as Error).message)
     }
   }
-  if (phone) return <Sheet key="phone" title="iPhone buttons" onClose={() => setPhone(false)}><Phone /></Sheet>
+  if (phone) return <Sheet key="phone" title="iPhone setup" onClose={() => setPhone(false)}><Phone /></Sheet>
   return (
     <Sheet key="settings" title="Settings" onClose={onClose}>
       <Alert>{error}</Alert>
@@ -123,7 +166,17 @@ export default function Settings({ onClose, onUnit }: { onClose: () => void; onU
         <p className="text-sm text-muted-foreground">Weight units</p>
         <Segmented label="Weight units" options={[['lb', 'Pounds'], ['kg', 'Kilograms']]} value={unit} onChange={pick} />
       </div>
-      <Button variant="outline" className="h-12 justify-start px-4 text-base" onClick={() => setPhone(true)}>Set up iPhone buttons</Button>
+      <Button variant="outline" className="h-12 justify-start px-4 text-base" onClick={() => setPhone(true)}>Set up iPhone buttons and widgets</Button>
+      <Button
+        variant="outline"
+        className="h-12 justify-start px-4 text-base"
+        onClick={() => {
+          setUpdate('Checking…')
+          checkForUpdate().then((found) => setUpdate(found ? 'Updating…' : 'You have the latest version'), () => setUpdate("Couldn't check. Are you online?"))
+        }}
+      >
+        <span aria-live="polite">{update}</span>
+      </Button>
       <Button variant="ghost" className="h-12 text-base text-muted-foreground" onClick={() => { onClose(); clearCache(); authClient.signOut() }}>Log out</Button>
     </Sheet>
   )

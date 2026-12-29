@@ -3,22 +3,19 @@ import { addDays, api, cached, monday, money, today, toCents, useRefreshOnFocus 
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { Alert, Bar, Segmented } from '@/components/ui/kit'
+import { Alert, Bar, Segmented, Sheet } from '@/components/ui/kit'
 import { cn } from '@/lib/utils'
+import { amount, pick, STORES, toAnyList, toCsv, toJson, toText } from './share'
 import { fmtDay, type Food } from './types'
 
 type Item = { foodId: number; store: 'costco' | 'publix'; checked: boolean; name: string; serving: string; servings: number; costCents: number; myCostCents: number }
 type List = { items: Item[]; totals: { costCents: number; myCostCents: number } }
 
-const STORES = [['costco', 'Costco'], ['publix', 'Publix']] as const
-const qty = (n: number) => String(Math.round(n * 10) / 10)
-const amount = (i: Item) => (i.servings === 1 ? i.serving : `${i.serving}, ${qty(i.servings)} servings`)
-
 export default function Groceries({ onPlan }: { onPlan: () => void }) {
   const [week, setWeek] = useState<0 | 7>(0)
   const from = addDays(monday(today()), week), to = addDays(from, 6)
   const path = `/api/food/grocery?from=${from}&to=${to}`
-  const [shared, setShared] = useState('')
+  const [sharing, setSharing] = useState(false)
   const [fetched, setList] = useState<(List & { from?: string }) | null>(null)
   // never show the other week's list while this one loads
   const list = fetched?.from === from ? fetched : cached<List>(path)
@@ -73,31 +70,12 @@ export default function Groceries({ onPlan }: { onPlan: () => void }) {
     }
   }
 
-  async function share() {
-    const sub = (s: string) => list!.items.filter((i) => i.store === s)
-    const title = `Groceries for ${fmtDay(from)} to ${fmtDay(to)}`
-    const nl = String.fromCharCode(10)
-    const body = STORES.filter(([s]) => sub(s).length)
-      .map(([s, l]) => [l, ...sub(s).map((i) => `${i.name}: ${amount(i)}`)].join(nl))
-      .join(nl + nl)
-    const text = [`Parents' list`, '', body, '', `Est. total ${money(list!.totals.costCents)}`].join(nl)
-    try {
-      if (navigator.share) await navigator.share({ title, text })
-      else {
-        await navigator.clipboard.writeText(title + nl + nl + text)
-        setShared('Copied')
-      }
-    } catch (e) {
-      if ((e as Error).name !== 'AbortError') setShared("Couldn't share")
-    }
-  }
-
   const items = [...(list?.items ?? [])].sort((a, b) => Number(a.checked) - Number(b.checked))
   const inCart = items.filter((i) => i.checked).length
 
   return (
     <div className="flex flex-col gap-4">
-      <Segmented label="Week" options={[[0, 'This week'], [7, 'Next week']] as const} value={week} onChange={(w) => { setWeek(w); setShared(''); setError(''); setEditing(null) }} />
+      <Segmented label="Week" options={[[0, 'This week'], [7, 'Next week']] as const} value={week} onChange={(w) => { setWeek(w); setError(''); setEditing(null) }} />
       <Alert>{error}</Alert>
 
       {!list ? (
@@ -165,11 +143,86 @@ export default function Groceries({ onPlan }: { onPlan: () => void }) {
           <Card className="gap-2 p-4">
             <p className="font-medium tabular-nums">Estimated total {money(list.totals.costCents)}</p>
             <p className="text-muted-foreground tabular-nums">Family {money(list.totals.costCents - list.totals.myCostCents)}, you {money(list.totals.myCostCents)}</p>
-            <Button variant="outline" className="h-11" onClick={share}>Share list</Button>
-            {shared && <p role="status" className="text-sm text-muted-foreground">{shared}</p>}
+            <Button variant="outline" className="h-11" onClick={() => setSharing(true)}>Share list</Button>
           </Card>
+          {sharing && <ShareSheet items={list.items} from={from} to={to} onClose={() => setSharing(false)} />}
         </>
       )}
     </div>
+  )
+}
+
+function ShareSheet({ items, from, to, onClose }: { items: Item[]; from: string; to: string; onClose: () => void }) {
+  const [onlyLeft, setOnlyLeft] = useState(true)
+  const [status, setStatus] = useState('')
+  const included = pick(items, onlyLeft)
+  const title = `Groceries for ${fmtDay(from)} to ${fmtDay(to)}`
+
+  // iOS only allows share and clipboard straight from the tap: build the content first, await after.
+  async function run(action: () => Promise<unknown>, done = '') {
+    setStatus('')
+    try {
+      await action()
+      setStatus(done)
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') setStatus("Couldn't share")
+    }
+  }
+  const copy = (text: string, done = 'Copied') => run(() => navigator.clipboard.writeText(text), done)
+
+  function send() {
+    const text = toText(included)
+    if (typeof navigator.share === 'function') run(() => navigator.share({ title, text }))
+    else copy(`${title}\n\n${text}`)
+  }
+
+  function save(content: string, ext: string, type: string) {
+    const file = new File([content], `groceries-${from}.${ext}`, { type })
+    if (navigator.canShare?.({ files: [file] })) return run(() => navigator.share({ files: [file] }))
+    const url = URL.createObjectURL(file)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = file.name
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    setStatus(`Saved ${file.name}`)
+  }
+
+  const formats = [
+    { name: 'Plain text', ext: 'txt', type: 'text/plain', build: () => toText(included), canCopy: true },
+    { name: 'CSV', ext: 'csv', type: 'text/csv', build: () => toCsv(included), canCopy: false },
+    { name: 'JSON', ext: 'json', type: 'application/json', build: () => toJson(included, from, to), canCopy: true },
+  ]
+
+  return (
+    <Sheet title="Share list" onClose={onClose}>
+      <label className="flex min-h-11 cursor-pointer items-center gap-3">
+        <input type="checkbox" className="size-6 shrink-0 accent-primary" checked={onlyLeft} onChange={(e) => { setOnlyLeft(e.target.checked); setStatus('') }} />
+        Only what's left to buy
+      </label>
+      {included.length === 0 ? (
+        <p className="text-muted-foreground">Everything is ticked, so there is nothing left to share.</p>
+      ) : (
+        <div className="grid gap-3">
+          <Button className="h-12 text-base" onClick={send}>Send to parents</Button>
+          <div className="grid gap-1">
+            <Button variant="outline" className="h-11" onClick={() => copy(toAnyList(included), 'Copied for AnyList')}>Copy for AnyList</Button>
+            <p className="text-xs text-muted-foreground">In AnyList, open a list, tap Add Item, then the clipboard button, Paste, Done.</p>
+          </div>
+          {formats.map((f) => (
+            <div key={f.ext} className="flex items-center gap-2">
+              <span className="flex-1">{f.name}</span>
+              <Button variant="outline" className="h-11 min-w-20" aria-label={`Share ${f.name} file`} onClick={() => save(f.build(), f.ext, f.type)}>File</Button>
+              {f.canCopy ? (
+                <Button variant="outline" className="h-11 min-w-20" aria-label={`Copy ${f.name}`} onClick={() => copy(f.build())}>Copy</Button>
+              ) : (
+                <span className="min-w-20" />
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      <p role="status" className="text-sm text-muted-foreground">{status}</p>
+    </Sheet>
   )
 }

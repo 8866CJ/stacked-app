@@ -25,6 +25,7 @@ export default function App() {
   // Always opens on Today: that's where the next thing to do is.
   const [tab, setTab] = useState(tabs[0])
   const [settings, setSettings] = useState(false)
+  const [checked, setChecked] = useState(false)
   const [version, setVersion] = useState(0) // bumped to remount the tab after a units change
   const [meal, setMeal] = useState<Meal | null>(null) // opens Food straight on this meal
   const open = (id: string, m: Meal | null = null) => {
@@ -33,7 +34,9 @@ export default function App() {
     window.scrollTo(0, 0)
   }
 
-  if (isPending) return null
+  // Blank only until the first answer. Later re-checks must not unmount what's on screen (typed text, a running workout).
+  if (!checked && !isPending) setChecked(true)
+  if (!checked && isPending) return null
   if (!session) return <Login />
 
   return (
