@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import { Check, ChevronRight, Plus, X } from 'lucide-react'
 import { api, cached, monday, money, toCents, today, useRefreshOnFocus } from '@/lib/api'
-import { queued, settled } from '@/lib/saves'
+import { offerUndo, queued, settled } from '@/lib/saves'
 import AchievementsCard from '@/achievements/AchievementsCard'
 import { openAchievements } from '@/achievements/store'
 import { Button } from '@/components/ui/button'
@@ -285,7 +285,15 @@ export default function HomeTab({ onOpen }: { onOpen: (id: string, meal?: Meal) 
     const left = available === null ? null : available - amountCents
     change(
       (t) => ({ ...t, money: { ...t.money, availableCents: left } }),
-      () => api('/api/money/transactions', { method: 'POST', body: { kind: 'expense', amountCents, categoryId: null, note: 'Quick add', date } }),
+      async () => {
+        const row = await api<{ id: number }>('/api/money/transactions', { method: 'POST', body: { kind: 'expense', amountCents, categoryId: null, note: 'Quick add', date } })
+        offerUndo(`Logged ${money(amountCents)}`, () =>
+          change(
+            (t) => ({ ...t, money: { ...t.money, availableCents: t.money.availableCents === null ? null : t.money.availableCents + amountCents } }),
+            () => api(`/api/money/transactions/${row.id}`, { method: 'DELETE' }),
+            (why) => ({ text: `Couldn't undo ${money(amountCents)}. ${why}` }),
+          ))
+      },
       (why) => ({ text: `Couldn't save ${money(amountCents)}. ${why}`, retry: { kind: 'spend', value } }),
     )
   }

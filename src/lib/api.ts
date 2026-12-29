@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { authClient } from '@/lib/auth'
-import { settled, track } from './saves'
+import { afterHeld, settled, track } from './saves'
 
 // Last GET answer per URL, so switching tabs shows the old data at once instead of flashing "Loading…".
 const cache = new Map<string, unknown>()
@@ -13,7 +13,10 @@ let saves = 0 // how many saves have started, to spot a read that began before o
 export function api<T>(path: string, init: Init = {}): Promise<T> {
   if (init.method && init.method !== 'GET') {
     saves++
-    return track(send<T>(path, init))
+    // A delete still waiting out its undo goes first: it could hit the row this one writes.
+    // Not for the achievements pop-up, which marks things seen on its own and touches nothing else.
+    const first = path.startsWith('/api/achievements') ? null : afterHeld()
+    return track(first ? first.then(() => send<T>(path, init)) : send<T>(path, init))
   }
   return read<T>(path, init)
 }

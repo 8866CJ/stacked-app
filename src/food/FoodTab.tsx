@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import { addDays, api, cached, monday, money, today, useRefreshOnFocus } from '@/lib/api'
+import { undoable, UNDONE } from '@/lib/saves'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Alert, Bar, Burst, Loading, More, Num, Segmented, Sheet, Skeleton, Tick } from '@/components/ui/kit'
@@ -135,7 +136,7 @@ export default function FoodTab({ initialMeal = null }: { initialMeal?: Meal | n
   }
 
   /** Show a change at once, then save it. A failed save drops it from the screen again. */
-  async function change(apply: (d: Day) => Day, save: () => Promise<unknown>, failed = '') {
+  async function change(apply: (d: Day) => Day, save: () => Promise<unknown>, failed = '', undoText = '') {
     if (!day) return
     const tap = { date, apply }, next = apply(day)
     setParty({ date, all: earned(`all ${date}`, allEaten(day), allEaten(next)), protein: earned(`protein ${date}`, proteinHit(day), proteinHit(next)) })
@@ -143,14 +144,14 @@ export default function FoodTab({ initialMeal = null }: { initialMeal?: Meal | n
     setPending((x) => [...x, tap])
     setError('')
     try {
-      await inOrder(save)
+      await (undoText ? undoable(undoText, save) : inOrder(save))
       setDays((all) => {
         const base = all[tap.date] ?? cached<Day>(dayPath(tap.date))
         return base ? { ...all, [tap.date]: apply(base) } : all
       })
     } catch (e) {
-      setError(failed + (e as Error).message)
-      if (failed) window.scrollTo(0, 0)
+      if (e !== UNDONE) setError(failed + (e as Error).message)
+      if (failed && e !== UNDONE) window.scrollTo(0, 0)
     }
     seq.current++
     setPending((x) => x.filter((p) => p !== tap))

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Check } from 'lucide-react'
 import { api, cached, money, today, toCents } from '@/lib/api'
+import { undoable, UNDONE } from '@/lib/saves'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Alert } from '@/components/ui/kit'
@@ -49,7 +50,7 @@ export default function Settings({
       await onChange()
       return true
     } catch (e) {
-      setError((e as Error).message)
+      if (e !== UNDONE) setError((e as Error).message)
       return false
     } finally {
       setBusy((b) => b.filter((k) => k !== key))
@@ -93,7 +94,7 @@ export default function Settings({
   // Leaves at once; comes back if the delete fails.
   async function removeCat(id: number) {
     setGone((g) => [...g, id])
-    await run(`del${id}`, () => api(`/api/money/categories/${id}`, { method: 'DELETE' }))
+    await run(`del${id}`, () => undoable(`${categories.find((c) => c.id === id)?.name ?? 'Category'} deleted`, () => api(`/api/money/categories/${id}`, { method: 'DELETE' })))
     setGone((g) => g.filter((x) => x !== id))
   }
 

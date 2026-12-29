@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, cached, money, toCents, today, useRefreshOnFocus } from '@/lib/api'
+import { undoable, UNDONE } from '@/lib/saves'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -212,10 +213,10 @@ export default function MoneyTab() {
     show(t, -1)
     await write(async () => {
       try {
-        await api(`/api/money/transactions/${t.id}`, { method: 'DELETE' })
+        await undoable(`${t.kind === 'income' ? 'Income' : catName(t.categoryId)} ${money(t.amountCents)} deleted`, () => api(`/api/money/transactions/${t.id}`, { method: 'DELETE' }))
       } catch (err) {
         show(t, 1)
-        setListError(why(err, 'Not deleted'))
+        if (err !== UNDONE) setListError(why(err, 'Not deleted'))
       }
     })
   }

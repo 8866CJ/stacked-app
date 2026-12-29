@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { api, cached, today, useRefreshOnFocus } from '@/lib/api'
+import { undoable, UNDONE } from '@/lib/saves'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -118,10 +119,10 @@ export default function ProgressTab() {
     put(row.date)
     await write(async () => {
       try {
-        await api(`/api/progress/weights/${row.id}`, { method: 'DELETE' })
+        await undoable(`${short(row.date)} weigh-in deleted`, () => api(`/api/progress/weights/${row.id}`, { method: 'DELETE' }))
       } catch (e) {
         put(row.date, row)
-        setListError(`Not deleted: ${e instanceof TypeError ? "can't reach the server." : (e as Error).message}`)
+        if (e !== UNDONE) setListError(`Not deleted: ${e instanceof TypeError ? "can't reach the server." : (e as Error).message}`)
       }
     })
   }

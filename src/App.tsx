@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChartLine, Dumbbell, House, Settings as Gear, Utensils, Wallet, type LucideIcon } from 'lucide-react'
 import { authClient } from '@/lib/auth'
 import { api, cached, today } from '@/lib/api'
+import { flush } from '@/lib/saves'
+import UndoToast from './components/UndoToast'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/kit'
 import { cn } from '@/lib/utils'
@@ -59,6 +61,7 @@ export default function App() {
   // The tab bar returns to where you were in a tab; a link from inside a screen starts at the top.
   const open = (id: string, m: Meal | null = null, fromBar = false) => {
     setMeal(m)
+    flush() // the next screen should show what's really there
     if (id === tab.id) return window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
     scrolls.current[tab.id] = window.scrollY
     scrollTo.current = fromBar ? (scrolls.current[id] ?? 0) : 0
@@ -110,6 +113,7 @@ export default function App() {
       </main>
 
       {session && <UnlockPopup />}
+      <UndoToast />
       {settings && <Settings onClose={() => setSettings(false)} onUnit={() => setVersion((v) => v + 1)} />}
 
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t bg-card/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-lg">

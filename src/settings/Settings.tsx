@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { Check } from 'lucide-react'
 import { api, cached, clearCache } from '@/lib/api'
-import { queued, settled } from '@/lib/saves'
+import { flush, queued, settled } from '@/lib/saves'
 import { checkForUpdate } from '@/lib/update'
 import { authClient } from '@/lib/auth'
 import { Button } from '@/components/ui/button'
@@ -210,7 +210,7 @@ export default function Settings({ onClose, onUnit }: { onClose: () => void; onU
       >
         <span aria-live="polite">{update}</span>
       </Button>
-      <Button variant="ghost" className="h-12 text-muted-foreground" disabled={leaving} onClick={async () => { setLeaving(true); await settled(); onClose(); clearCache(); authClient.signOut() }}>{leaving ? 'Logging out…' : 'Log out'}</Button>
+      <Button variant="ghost" className="h-12 text-muted-foreground" disabled={leaving} onClick={async () => { setLeaving(true); flush(); await settled(); onClose(); clearCache(); authClient.signOut() }}>{leaving ? 'Logging out…' : 'Log out'}</Button>
     </Sheet>
   )
 }

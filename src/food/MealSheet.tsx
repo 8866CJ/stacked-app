@@ -22,7 +22,7 @@ export default function MealSheet({ meal, title, day, foods, recipes, error: tab
   error: string
   done: ReactNode
   onEaten: (eaten: boolean) => void
-  change: (apply: (d: Day) => Day, save: () => Promise<unknown>, failed?: string) => void
+  change: (apply: (d: Day) => Day, save: () => Promise<unknown>, failed?: string, undoText?: string) => void
   onClose: () => void
 }) {
   const [usuals, setUsuals] = useState(() => cached<{ ids: string[] }>('/api/food/usuals')?.ids ?? [])
@@ -47,7 +47,7 @@ export default function MealSheet({ meal, title, day, foods, recipes, error: tab
     const next = { ...body, ...(body.servings ? scaled({ ...per, priceCents: i.costCents / i.servings }, body.servings) : {}) }
     change((d) => recount({ ...d, items: d.items.map((x) => (x.id === i.id ? { ...x, ...next } : x)) }), () => api(`/api/food/items/${i.id}`, { method: 'PATCH', body }))
   }
-  const remove = (id: number) => change((d) => recount({ ...d, items: d.items.filter((x) => x.id !== id) }), () => api(`/api/food/items/${id}`, { method: 'DELETE' }))
+  const remove = (id: number) => change((d) => recount({ ...d, items: d.items.filter((x) => x.id !== id) }), () => api(`/api/food/items/${id}`, { method: 'DELETE' }), '', `${items.find((i) => i.id === id)?.name ?? 'Item'} removed`)
 
   function swap(c: Choice) {
     onClose()
@@ -62,6 +62,7 @@ export default function MealSheet({ meal, title, day, foods, recipes, error: tab
       (d) => recount({ ...d, items: [...d.items.filter((i) => i.meal !== meal), ...next], meals: [...d.meals.filter((m) => m.meal !== meal), row] }),
       () => api('/api/food/meal', { method: 'PUT', body: { date: day.date, meal, choice: c.id } }),
       `Couldn't swap to ${c.name}. `,
+      summary ? `Swapped to ${c.name}` : '',
     )
   }
 

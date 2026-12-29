@@ -166,6 +166,7 @@ dialog.sheet::backdrop {
 @keyframes sheet-in { from { transform: translateY(100%); } }
 @keyframes sheet-out { to { transform: translateY(100%); } }
 @keyframes fade-in { from { opacity: 0; } }
+@keyframes runout { to { transform: scaleX(0); } }
 @keyframes enter { from { opacity: 0; transform: translateY(6px); } }
 @keyframes pop { from { transform: scale(0.6); } }
 @keyframes shake { 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }

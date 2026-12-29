@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, cached, money, today } from '@/lib/api'
+import { undoable, UNDONE } from '@/lib/saves'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Alert, Loading, More, Skeleton } from '@/components/ui/kit'
@@ -164,11 +165,11 @@ export default function FoodLibrary({ foods, targets, onChange }: { foods: Food[
     setGone((x) => [...x, id])
     setFoodError('')
     try {
-      await inOrder(() => api(`/api/food/foods/${id}`, { method: 'DELETE' }))
+      await undoable(`${foods.find((f) => f.id === id)?.name ?? 'Food'} deleted`, () => api(`/api/food/foods/${id}`, { method: 'DELETE' }))
       await onChange()
     } catch (err) {
       setGone((x) => x.filter((i) => i !== id))
-      setFoodError((err as Error).message)
+      if (err !== UNDONE) setFoodError((err as Error).message)
     }
   }
   const listed = foods.filter((f) => !gone.includes(f.id))

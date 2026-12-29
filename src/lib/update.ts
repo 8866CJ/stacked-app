@@ -1,11 +1,12 @@
 import { registerSW } from 'virtual:pwa-register'
-import { saving, settled } from './saves'
+import { flush, saving, settled } from './saves'
 
 // iOS keeps an installed app frozen in the background, so it never notices a new version by itself.
 // Check whenever the app comes back to the front, and reload once the new version is in charge.
 let ready = false
 let asked = false // the Settings button was used: reload even though it sits in a sheet
 const apply = () => {
+  if (ready && saving()) flush()
   if (ready && saving()) return void settled().then(() => { if (!saving()) apply() }) // never drop a save
   // not while something is being typed, a sheet is open or a rest timer runs; the next return to the app picks it up
   if (ready && (asked || (!document.querySelector('dialog[open], [role=timer]') && !document.activeElement?.matches('input, textarea, select')))) location.reload()
